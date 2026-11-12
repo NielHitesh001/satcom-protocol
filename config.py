@@ -55,6 +55,7 @@ class LinkParams:
     capacity_mbps: float = 100.0
     loss_prob: float = 0.0          # Bernoulli drop on each transmission
     queue_limit: int = 64           # max DATA packets waiting per directed link
+    max_isl_degree: Optional[int] = None
 
 
 @dataclass
