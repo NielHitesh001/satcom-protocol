@@ -103,3 +103,12 @@ class PredictiveProtocol(RoutingProtocol):
         # Predictive node only needs the current next-hop table
         # (in a real system this would be uploaded from the ground)
         return 256  # fixed small table
+
+    def routing_state(self, node: str, time_s: Optional[float] = None) -> Dict[str, int]:
+        """Expose the current oracle schedule row without changing routing state."""
+        query_time = self._current_time if time_s is None else time_s
+        times = [scheduled_time for scheduled_time in self.schedules if scheduled_time <= query_time]
+        if not times and self.schedules:
+            times = [min(self.schedules)]
+        table = self.schedules[times[-1]].get(node, {}) if times else {}
+        return {"entries": len(table), "bytes": int(self.state_size(node))}

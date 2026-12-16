@@ -132,3 +132,45 @@ PYTHONPATH=. pytest tests/ -q
 ```
 
 Covers geometry (GMST/LOS), event delays, queue drops, TTL, loss, accounting, metrics edge cases, static routing, reverse-route sequence, intermediate RREP/RERR, OLSR expiry and MPR tie-break, spatial↔brute equivalence.
+
+## GUI
+
+Install the pinned GUI dependencies with the project requirements, then launch
+the local Streamlit app from the repository root:
+
+```bash
+pip install -r requirements.txt
+streamlit run gui/app.py
+```
+
+The sidebar loads `scenarios/example.yaml` by default. Edit the time range,
+TLE snapshot, satellite limit, ground sites, links, and flows, then press **Run**.
+Choose one protocol or **all three** (AODV, OLSR, predictive) for a same-seed
+comparison. The globe includes an epoch slider and Plotly play/pause controls;
+metrics show per-flow CSV data and the topology/delivery series. Saved manifests
+and flow CSV files can be reloaded or deleted from Run History.
+
+Reproducibility identifiers shown in the run view include the seed, TLE
+snapshot ID, and SHA-256 hash of the normalized config. Topology capture can be
+downsampled with “Store every Nth topology step” to reduce GUI memory use.
+
+**Limitations:** topology is sampled on the existing `time_step_s` grid and is
+not interpolated between snapshots. The GUI does not add RF, MAC, or routing
+behavior. The predictive/oracle protocol uses future topology and is a benchmark
+only. Flow CSVs contain aggregate flow statistics, so latency and hop
+histograms describe flow means rather than individual packets. Larger runs may
+take time even though progress updates are shown. Protocols remain simplified
+research models and are not RFC-compliant or flight software.
+
+### Manual acceptance checklist
+
+- [ ] `streamlit run gui/app.py` opens with `example.yaml` selected.
+- [ ] A run with `max_sats=50` completes and shows the globe and metrics.
+- [ ] Scrubbing time changes the active links on the globe.
+- [ ] **All three** produces the protocol comparison view.
+- [ ] Run History reloads a past run without simulating it again.
+
+<!-- Screenshot placeholders: add captures of the Globe, Metrics, and Compare views here. -->
+
+See [GUI integration notes](docs/GUI_INTEGRATION_NOTES.md) for the exact
+engine API, scenario schema, observer state, and remaining integration limits.

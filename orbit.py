@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+import json
 
 import numpy as np
 from sgp4.api import Satrec, jday
@@ -58,6 +59,24 @@ def load_tles(
     Supports both 3-line (name + L1 + L2) and pure 2-line formats.
     """
     path = Path(tle_path)
+    if path.suffix.lower() == ".json":
+        from sgp4.omm import initialize
+
+        records = json.loads(path.read_text(encoding="utf-8"))
+        sats: Dict[str, SatelliteState] = {}
+        for record in records:
+            try:
+                sat = Satrec()
+                initialize(sat, record)
+                name = str(record.get("OBJECT_NAME", f"SAT-{sat.satnum}"))
+                if name_filter and name not in name_filter:
+                    continue
+                sats[name] = SatelliteState(name=name, norad_id=int(sat.satnum), satrec=sat, epoch=sat_epoch_datetime(sat))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if max_sats is not None and len(sats) >= max_sats:
+                break
+        return sats
     lines = [ln.rstrip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
     sats: Dict[str, SatelliteState] = {}

@@ -440,3 +440,7 @@ class AODVProtocol(RoutingProtocol):
         n_routes = len(self.routing_table[node])
         n_buf = sum(len(v) for v in self.buffer[node].values())
         return n_routes * 48 + n_buf * 64 + 64
+
+    def routing_state(self, node: str, time_s: Optional[float] = None) -> Dict[str, int]:
+        """Expose current route count and existing state-size estimate read-only."""
+        return {"entries": len(self.routing_table.get(node, {})), "bytes": int(self.state_size(node))}

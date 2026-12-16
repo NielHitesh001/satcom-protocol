@@ -21,11 +21,14 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import yaml
+
+
+SUPPORTED_PROTOCOLS = ("aodv", "olsr", "predictive", "oracle", "practical_predictive")
 
 
 @dataclass
@@ -113,7 +116,7 @@ class Scenario:
             raise ValueError("duration_s must be finite and non-negative")
         if not math.isfinite(self.time_step_s) or self.time_step_s <= 0:
             raise ValueError("time_step_s must be finite and positive")
-        if self.protocol not in {"aodv", "olsr", "predictive", "oracle", "practical_predictive"}:
+        if self.protocol not in SUPPORTED_PROTOCOLS:
             raise ValueError(f"Unsupported protocol: {self.protocol!r}")
         if self.max_sats is not None and self.max_sats <= 0:
             raise ValueError("max_sats must be positive when provided")
@@ -149,6 +152,10 @@ class Scenario:
             if flow.packet_size_bytes <= 0:
                 raise ValueError(f"flow {flow.flow_id!r} packet_size_bytes must be positive")
 
+    def to_dict(self) -> Dict[str, Any]:
+        """Return a YAML/JSON-ready mapping of this validated scenario."""
+        return asdict(self)
+
 
 def load_scenario(path: str | Path) -> Scenario:
     """Load a YAML or JSON scenario file and return a Scenario object."""
@@ -161,3 +168,9 @@ def load_scenario(path: str | Path) -> Scenario:
     else:
         raise ValueError(f"Unsupported scenario format: {path.suffix}")
     return Scenario.from_dict(data)
+
+
+def dump_scenario(scenario: Scenario | Dict[str, Any], path: str | Path) -> None:
+    """Write a validated scenario mapping as readable YAML."""
+    value = scenario if isinstance(scenario, Scenario) else Scenario.from_dict(scenario)
+    Path(path).write_text(yaml.safe_dump(value.to_dict(), sort_keys=False), encoding="utf-8")

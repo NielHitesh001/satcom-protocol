@@ -177,3 +177,7 @@ class PracticalPredictiveProtocol(RoutingProtocol):
 
     def state_size(self, node: str) -> int:
         return len(self.routing_table.get(node, {})) * 24 + 128
+
+    def routing_state(self, node: str, time_s: Optional[float] = None) -> Dict[str, int]:
+        """Expose current route count and existing state-size estimate read-only."""
+        return {"entries": len(self.routing_table.get(node, {})), "bytes": int(self.state_size(node))}

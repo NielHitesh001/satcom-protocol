@@ -1,0 +1,10 @@
+[
+  {
+    "group": "starlink",
+    "source_url": "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=json",
+    "fetched_utc": "2026-12-10T12:04:38.075562+00:00",
+    "count": 11159,
+    "sha256": "f9313e08fca127c1a925f8adb6756f822a1ef7e4a9ce9673973acb0f2ce1e899",
+    "snapshot": "starlink_20261210T120438Z.json"
+  }
+]

@@ -115,5 +115,13 @@ class RoutingProtocol(ABC):
         """Approximate bytes of routing state held by `node`."""
         ...
 
+    def routing_state(self, node: str, time_s: Optional[float] = None) -> Dict[str, int]:
+        """Return read-only routing-state counts for optional observers.
+
+        Protocols may override this to report their existing table entry count.
+        The default keeps third-party protocol implementations compatible.
+        """
+        return {"entries": 0, "bytes": int(self.state_size(node))}
+
     def record_event(self, time_s: float, etype: str, node: str, dest: str, detail: str = "") -> None:
         self.route_events.append(RouteEvent(time_s, etype, node, dest, detail))

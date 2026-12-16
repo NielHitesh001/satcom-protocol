@@ -1,0 +1,76 @@
+/* Remote font imports are paired with local system fallbacks in theme.py. */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+/* Keep Streamlit's application canvas aligned with the shared theme tokens. */
+.stApp { background: #0A0E17; color: #E5EDF7; font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+
+/* Remove Streamlit's fixed toolbar completely so it cannot cover app content. */
+header[data-testid="stHeader"] { display: none; }
+[data-testid="stToolbar"] { display: none; }
+footer { display: none; }
+
+/* Start content below the removed toolbar and preserve the responsive canvas. */
+.block-container { padding-top: 1rem; padding-bottom: 2rem; max-width: 1680px; }
+
+/* Sidebar becomes a quiet utility rail instead of a second primary canvas. */
+[data-testid="stSidebar"] { background: #0D1420; border-right: 1px solid #1F2937; }
+
+/* Shared card treatment for custom KPI and metadata panels. */
+.satcom-card { background: #111827; border: 1px solid #1F2937; border-radius: 10px; padding: 16px; min-height: 112px; }
+.satcom-card:hover { border-color: #334155; transform: translateY(-1px); transition: transform 180ms ease, border-color 180ms ease; }
+.satcom-kpi-label { color: #94A3B8; font-size: 0.75rem; letter-spacing: .06em; text-transform: uppercase; }
+.satcom-kpi-value { color: #E5EDF7; font-size: clamp(1.25rem, 2vw, 1.75rem); font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.satcom-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; column-gap: 24px; row-gap: 12px; min-height: 72px; margin: 0 0 16px; padding: 12px 0 16px; border-bottom: 1px solid #1F2937; overflow: visible; }
+.satcom-eyebrow { color: #22D3EE; font: 500 0.68rem 'JetBrains Mono', monospace; letter-spacing: .12em; }
+.satcom-title { color: #E5EDF7; font-size: 1.45rem; font-weight: 600; margin-top: 4px; }
+.satcom-context { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.satcom-chip { display: inline-flex; gap: 8px; border: 1px solid #1F2937; background: #111827; border-radius: 6px; padding: 7px 9px; color: #94A3B8; font: 500 .62rem 'JetBrains Mono', monospace; }
+.satcom-chip b { display: inline-block; color: #E5EDF7; font-weight: 500; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.satcom-desktop-detail { display: inline-flex; }
+.satcom-details-popover { display: none; }
+.satcom-status { display: inline-flex; gap: 7px; align-items: center; border: 1px solid #1F2937; border-radius: 999px; padding: 7px 10px; color: var(--status); font: 600 .62rem 'JetBrains Mono', monospace; }
+.satcom-status i { width: 7px; height: 7px; border-radius: 50%; background: var(--status); }
+.satcom-kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.satcom-kpi-status { font: 600 .6rem 'JetBrains Mono', monospace; letter-spacing: .04em; }
+.satcom-kpi-unit { color: #94A3B8; font-size: .75rem; margin-left: 4px; font-weight: 400; }
+.satcom-kpi-delta { color: #94A3B8; font: 400 .68rem 'JetBrains Mono', monospace; margin-top: 6px; }
+.satcom-muted { color: #94A3B8; }
+.satcom-spark { height: 26px; margin-top: 4px; }
+.satcom-spark svg { height: 26px; width: 100%; }
+.satcom-empty { display: grid; justify-items: center; text-align: center; border: 1px dashed #334155; border-radius: 10px; background: radial-gradient(ellipse at center, rgba(34,211,238,.07), transparent 68%); padding: 56px 24px 28px; margin: 24px 0 16px; }
+.satcom-empty-orbit { color: #22D3EE; font-size: 2.5rem; line-height: 1; text-shadow: 0 0 22px rgba(34,211,238,.45); }
+.satcom-empty-title { color: #E5EDF7; font-size: 1.2rem; font-weight: 600; margin-top: 12px; }
+.satcom-empty p { color: #94A3B8; max-width: 560px; margin: 6px auto 0; }
+.satcom-skeleton { position: relative; overflow: hidden; border: 1px solid #1F2937; border-radius: 10px; background: #111827; margin: 8px 0 16px; }
+.satcom-skeleton::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(148,163,184,.09), transparent); animation: satcom-shimmer 1.5s infinite; }
+.satcom-skeleton-label { position: absolute; left: 16px; top: 16px; color: #64748B; font: 500 .68rem 'JetBrains Mono', monospace; text-transform: uppercase; }
+.satcom-skeleton-kpi_card { height: 112px; }
+@keyframes satcom-shimmer { to { transform: translateX(100%); } }
+.satcom-mono { font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace; font-variant-numeric: tabular-nums; }
+
+/* Buttons use the single cyan accent and retain clear keyboard focus. */
+.stButton > button, .stDownloadButton > button { border-radius: 6px; border: 1px solid #1F2937; transition: transform 160ms ease, border-color 160ms ease; }
+.stButton > button:focus-visible, .stDownloadButton > button:focus-visible { outline: 2px solid #22D3EE; outline-offset: 2px; }
+.stButton > button[kind="primary"] { background: #22D3EE; color: #07111C; border-color: #22D3EE; font-weight: 700; }
+.stButton > button:hover, .stDownloadButton > button:hover { transform: translateY(-1px); border-color: #22D3EE; }
+.stButton > button:active, .stDownloadButton > button:active { transform: translateY(1px); filter: brightness(.92); }
+.stButton > button:disabled, .stDownloadButton > button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+.satcom-comparison-summary { color: #E5EDF7; font: 500 .82rem 'JetBrains Mono', monospace; }
+
+/* Inputs share a compact, consistent shape. */
+[data-testid="stTextInput"] input, [data-testid="stNumberInput"] input, [data-testid="stSelectbox"] div[data-baseweb="select"] { border-radius: 6px; }
+
+/* Expanders create quiet grouping for dense scenario configuration. */
+[data-testid="stExpander"] { border: 1px solid #1F2937; border-radius: 10px; background: rgba(17, 24, 39, .42); }
+
+/* Horizontal page navigation reads as one workspace control. */
+[data-testid="stSegmentedControl"] { background: #111827; border: 1px solid #1F2937; border-radius: 8px; padding: 4px; }
+
+/* Respect system motion preferences. */
+@media (prefers-reduced-motion: reduce) { .satcom-card:hover, .stButton > button, .stDownloadButton > button { transition: none; transform: none; } .satcom-skeleton::after { animation: none; } }
+
+/* Keep dense navigation usable at common laptop widths. */
+@media (max-width: 900px) { .block-container { padding-left: 1rem; padding-right: 1rem; } }
+@media (max-width: 1439px) { .satcom-desktop-detail { display: none; } .st-key-satcom_details_popover { display: block; margin: -8px 0 12px; } .satcom-context { justify-content: flex-start; } }
+@media (min-width: 1440px) { .st-key-satcom_details_popover { display: none; } }
+@media (max-width: 1100px) { .satcom-header { align-items: flex-start; flex-direction: column; } .satcom-context { justify-content: flex-start; } }

@@ -203,3 +203,17 @@ TLE → Satrec → sgp4(jd,fr) TEME → teme_to_ecef(GMST) → ECEF km
 - Practical predictive: range-rate clamp (±50 km/s) and milder preference for closing links.
 - `scenarios/walker_compare.yaml` for multi-protocol comparisons (synthetic).
 - See `docs/PHASE7.md`.
+
+## GUI integration status (2026-12-10)
+
+- Added a Streamlit UI over the existing config, engine, metrics, and protocol
+  modules; simulator routing/physics remain outside `gui/`.
+- `run_scenario()` now accepts a config mapping or `Scenario`, and has an
+  optional per-topology observer for positions, links, flow deltas, and
+  per-configured-flow routes. With no observer, the callback path is inactive.
+- Added scenario YAML round-tripping, run caching and progress, 3D globe,
+  single-run metrics, protocol comparison, and manifest-backed run history.
+- The GUI reports simplified model limitations. The oracle remains clearly
+  labeled as a future-informed benchmark, and missing metrics remain null.
+- See `docs/GUI_INTEGRATION_NOTES.md` for the config schema and engine state
+  boundary. The globe uses sampled topology; it does not interpolate motion.
