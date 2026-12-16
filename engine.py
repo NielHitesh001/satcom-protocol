@@ -8,7 +8,7 @@ import random
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from config import Scenario, TrafficFlow, load_scenario
 from links import TopologySnapshot, build_ground_positions, compute_snapshot
@@ -58,8 +58,9 @@ class Event:
 class Simulator:
     """Execute one scenario using a time-ordered, single-threaded event queue."""
 
-    def __init__(self, scenario: Scenario):
+    def __init__(self, scenario: Scenario, on_step: Optional[Callable[[float, Dict[str, Any]], None]] = None):
         self.scenario = scenario
+        self.on_step = on_step
         self._rng = random.Random(scenario.seed)
         self._event_q: List[Event] = []
         self._sequence = 0
@@ -125,6 +126,7 @@ class Simulator:
                     duration_s=flow.duration_s,
                     rate_pps=flow.rate_pps,
                     packet_size_bytes=flow.packet_size_bytes,
+                    arrival_model=flow.arrival_model,
                 )
             )
         positions = propagate_positions(
@@ -140,6 +142,9 @@ class Simulator:
             )
             for index, t in enumerate(self.times_s)
         ]
+        self._observer_position_series = positions if on_step is not None else {}
+        self._observer_snapshot_index = {time_s: i for i, time_s in enumerate(self.times_s)} if on_step is not None else {}
+        self._observer_previous: Dict[str, Tuple[int, int, int]] = {}
         self.nodes = list(self.satellites) + list(self.ground_positions)
         self.size_model = ControlSizeModel.from_dict(scenario.control_sizes)
         self.protocol = self._make_protocol()
@@ -345,6 +350,61 @@ class Simulator:
             self.protocol.update_from_snapshot(snapshot, time_s)
         self._drain_protocol_outbound(time_s, snapshot)
         self._sample_state_size()
+        if self.on_step is not None:
+            self._notify_observer(time_s, snapshot)
+
+    def _notify_observer(self, time_s: float, snapshot: TopologySnapshot) -> None:
+        """Publish a topology epoch and metrics accumulated since the prior epoch."""
+        index = self._observer_snapshot_index[time_s]
+        flow_counts: Dict[str, Dict[str, int]] = {}
+        for flow_id, flow in self.metrics.flows.items():
+            old_sent, old_delivered, old_dropped = self._observer_previous.get(flow_id, (0, 0, 0))
+            flow_counts[flow_id] = {
+                "sent": flow.sent - old_sent,
+                "delivered": flow.delivered - old_delivered,
+                "dropped": flow.dropped - old_dropped,
+            }
+            self._observer_previous[flow_id] = (flow.sent, flow.delivered, flow.dropped)
+        ground_names = set(self.ground_positions)
+        links = [(e.u, e.v, float(e.distance_km)) for e in snapshot.edges]
+        ground_links = [(u, v, distance) for u, v, distance in links if u in ground_names or v in ground_names]
+        routes: Dict[str, List[str]] = {}
+        for flow in self._resolved_traffic:
+            path = [flow.source]
+            seen = {flow.source}
+            node = flow.source
+            for _ in range(len(self.nodes)):
+                if isinstance(self.protocol, AODVProtocol):
+                    # AODV.next_hop lazily deletes expired entries. Read its
+                    # table directly here so observing a route cannot mutate a run.
+                    entry = self.protocol.routing_table.get(node, {}).get(flow.destination)
+                    hop = entry.next_hop if entry is not None and entry.expiry_s >= time_s else None
+                else:
+                    hop = self.protocol.next_hop(node, flow.destination, time_s)
+                if hop is None or hop in seen or hop not in snapshot.adj.get(node, set()):
+                    break
+                path.append(hop)
+                if hop == flow.destination:
+                    routes[flow.flow_id] = path
+                    break
+                seen.add(hop)
+                node = hop
+        state = {
+            "positions": {
+                **{name: tuple(float(x) for x in series[index]) for name, series in self._observer_position_series.items()},
+                **{name: tuple(float(x) for x in position) for name, position in self.ground_positions.items()},
+            },
+            "ground_sites": sorted(ground_names),
+            "links": links,
+            "ground_links": ground_links,
+            "flow_counts": flow_counts,
+            "route_paths": routes,
+            "routing_state": {
+                node: self.protocol.routing_state(node, time_s)
+                for node in sorted(self.nodes)
+            },
+        }
+        self.on_step(time_s, state)
 
     def _copy_for_hop(self, packet: Packet, source: str) -> Packet:
         forwarded = copy.deepcopy(packet)
@@ -599,14 +659,25 @@ class Simulator:
         return self.metrics
 
 
-def run_scenario(path: str | Path, output_dir: str | Path | None = None) -> RunMetrics:
-    """Load, execute, and optionally write the standard run artefacts."""
-    scenario = load_scenario(path)
-    if not Path(scenario.tle_path).is_absolute():
-        candidate = Path(path).resolve().parent / scenario.tle_path
+def run_scenario(
+    path: str | Path | Dict[str, Any] | Scenario,
+    output_dir: str | Path | None = None,
+    on_step: Optional[Callable[[float, Dict[str, Any]], None]] = None,
+) -> RunMetrics:
+    """Execute a YAML path, config mapping, or Scenario and optionally observe topology epochs."""
+    source_path: Optional[Path] = None
+    if isinstance(path, Scenario):
+        scenario = path
+    elif isinstance(path, dict):
+        scenario = Scenario.from_dict(path)
+    else:
+        source_path = Path(path)
+        scenario = load_scenario(source_path)
+    if source_path is not None and not Path(scenario.tle_path).is_absolute():
+        candidate = source_path.resolve().parent / scenario.tle_path
         if candidate.exists():
             scenario.tle_path = str(candidate)
-    metrics = Simulator(scenario).run()
+    metrics = Simulator(scenario, on_step=on_step).run()
     if output_dir is not None:
         out = Path(output_dir)
         out.mkdir(parents=True, exist_ok=True)

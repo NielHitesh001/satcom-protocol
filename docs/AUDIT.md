@@ -235,3 +235,17 @@ TLE → Satrec → sgp4(jd,fr) TEME → teme_to_ecef(GMST) → ECEF km
 - `config.py`, `links.py`, `engine.py`: added opt-in `isl_capacity_mbps`, `ground_capacity_mbps`, `isl_loss_prob`, and `ground_loss_prob` overrides on `LinkParams` and per-edge propagation in `TopologySnapshot` / `Simulator._send`.
 - `config.py`, `engine.py`: added opt-in `max_transmitters_per_node` (default `None`) limiting concurrent outgoing transmissions per node while pipelining back-to-back packets on the same directed link and releasing torn-down DATA reservations.
 - `routing/oracle.py`, `routing/predictive.py`, `engine.py`, `docs/*`: renamed `predictive` behaviour in docs to **"instantaneous shortest path, zero control cost"** (alias `instantaneous_shortest_path`) and added a separate `OracleProtocol` (`oracle` / `predictive_oracle`) that plans earliest-arrival paths across future snapshots (accounting for serialization, propagation, and teardown deadlines). See `docs/PHASE4.md`.
+
+## GUI integration status (2026-12-10)
+
+- Added a Streamlit UI over the existing config, engine, metrics, and protocol
+  modules; simulator routing/physics remain outside `gui/`.
+- `run_scenario()` now accepts a config mapping or `Scenario`, and has an
+  optional per-topology observer for positions, links, flow deltas, and
+  per-configured-flow routes. With no observer, the callback path is inactive.
+- Added scenario YAML round-tripping, run caching and progress, 3D globe,
+  single-run metrics, protocol comparison, and manifest-backed run history.
+- The GUI reports simplified model limitations. The oracle remains clearly
+  labeled as a future-informed benchmark, and missing metrics remain null.
+- See `docs/GUI_INTEGRATION_NOTES.md` for the config schema and engine state
+  boundary. The globe uses sampled topology; it does not interpolate motion.
