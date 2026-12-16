@@ -238,6 +238,7 @@ class Simulator:
         if isinstance(self.protocol, PracticalPredictiveProtocol):
             self.protocol.update_from_snapshot(snapshot, time_s)
         self._drain_protocol_outbound(time_s, snapshot)
+        self._sample_state_size()
 
     def _copy_for_hop(self, packet: Packet, source: str) -> Packet:
         forwarded = copy.deepcopy(packet)
@@ -413,6 +414,12 @@ class Simulator:
         elif packet.type == PacketType.DATA and not self._is_buffered(packet):
             self._drop_data(packet)
 
+    def _sample_state_size(self) -> None:
+        for node in self.nodes:
+            self.metrics.peak_state_bytes[node] = max(
+                self.metrics.peak_state_bytes.get(node, 0), self.protocol.state_size(node)
+            )
+
     def _record_protocol_metrics(self, *, final: bool = False) -> None:
         self.metrics.control_messages_sent = self.protocol.control_messages_sent()
         self.metrics.control_messages_recv = self.protocol.control_messages_received()
@@ -429,10 +436,7 @@ class Simulator:
                     starts[key] = event.time_s
                 elif event.event_type == "discovery_end" and key in starts:
                     self.metrics.discovery_times_s.append(event.time_s - starts[key])
-        for node in self.nodes:
-            self.metrics.peak_state_bytes[node] = max(
-                self.metrics.peak_state_bytes.get(node, 0), self.protocol.state_size(node)
-            )
+        self._sample_state_size()
 
     def _finalize(self) -> None:
         for packet_id, status in list(self._packet_status.items()):
@@ -481,7 +485,6 @@ class Simulator:
                 self._handle_arrival(event.time, event.node, event.packet, event.payload)
             elif event.kind == "end":
                 break
-            self._record_protocol_metrics()
         self._finalize()
         return self.metrics
 

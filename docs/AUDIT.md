@@ -211,3 +211,11 @@ TLE → Satrec → sgp4(jd,fr) TEME → teme_to_ecef(GMST) → ECEF km
 - `engine.py`: link-down events drop DATA whose serialization has not finished (`tx_end > time_s`, including queued packets), cancel their pending arrivals, and clear queue depth and link busy time.
 - `routing/aodv.py`: `_handle_rerr` only invalidates routes whose `next_hop` is the RERR sender; `_handle_rrep` replaces active routes only on newer `dest_seq` or equal `dest_seq` with fewer hops; DATA forwarding refreshes active route lifetimes and direct neighbour routes remain valid while the link stays up; `_handle_rreq` no longer adds `prev_hop` as a precursor of the reverse route.
 - `routing/*`, `engine.py`: control-message and byte counts match engine-scheduled control transmissions 1:1, including flood forwards. See `docs/PHASE1.md`.
+
+## Phase 2 performance pass (2026-12-16)
+
+- `engine.py`: removed per-event `_record_protocol_metrics()` calls from the event loop; `state_size(node)` is sampled at topology events and in `_finalize()`.
+- `routing/practical_predictive.py`: removed eager all-pairs Dijkstra from `on_link_change` and `update_from_snapshot`; routes are marked dirty and computed lazily per queried source on `next_hop` (`N=200` wall time reduced from `>60 s` timeout to `0.086 s`).
+- `routing/olsr.py`: deferred route and MPR recomputation until neighbour or topology sets actually change, evaluated lazily on `next_hop`; replaced `len(seen_tc) > 5000` bulk `.clear()` with per-entry `hold_time_s` expiry (`N=50` reduced from `3.674 s` to `0.349 s`; `N=100` `1.864 s`; `N=200` `10.551 s`).
+- `routing/predictive.py`: replaced per-packet `sorted(...)` schedule lookup with `bisect` over pre-sorted snapshot timestamps.
+- Routing outputs on `scenarios/example.yaml` verified identical before and after sparse metric sampling and `bisect` lookup. See `docs/PHASE2.md`.
