@@ -60,6 +60,10 @@ class Simulator:
         self._current_snapshot: Optional[TopologySnapshot] = None
         self._link_free_at: Dict[Tuple[str, str], float] = {}
         self._data_queue_depth: Dict[Tuple[str, str], int] = {}
+        self._tx_seq = 0
+        self._link_tx_data: Dict[Tuple[str, str], Dict[int, Tuple[float, Packet]]] = {}
+        self._cancelled_tx: Set[int] = set()
+        self._link_epoch: Dict[Tuple[str, str], int] = {}
         self.queue_limit = max(0, int(scenario.link.queue_limit))
         self._packet_flow: Dict[int, str] = {}
         self._packet_status: Dict[int, str] = {}
@@ -70,11 +74,26 @@ class Simulator:
         self.satellites = load_tles(tle_path, max_sats=scenario.max_sats, name_filter=scenario.sat_subset)
         if not self.satellites:
             raise ValueError(f"No usable satellites loaded from {tle_path}")
+        self.ground_positions = build_ground_positions(scenario.ground_sites)
+        collisions = sorted(set(self.satellites) & set(self.ground_positions))
+        if collisions:
+            raise ValueError(
+                f"Ground-site name(s) collide with satellite name(s): {', '.join(collisions)}"
+            )
+        known_nodes = set(self.satellites) | set(self.ground_positions)
+        for flow in scenario.traffic:
+            if flow.source not in known_nodes:
+                raise ValueError(
+                    f"Flow {flow.flow_id!r} references unknown source endpoint: {flow.source!r}"
+                )
+            if flow.destination not in known_nodes:
+                raise ValueError(
+                    f"Flow {flow.flow_id!r} references unknown destination endpoint: {flow.destination!r}"
+                )
         positions = propagate_positions(
             self.satellites,
             [self.start_utc + timedelta(seconds=t) for t in self.times_s],
         )
-        self.ground_positions = build_ground_positions(scenario.ground_sites)
         self.snapshots = [
             compute_snapshot(
                 t,
@@ -87,6 +106,7 @@ class Simulator:
         self.nodes = list(self.satellites) + list(self.ground_positions)
         self.size_model = ControlSizeModel.from_dict(scenario.control_sizes)
         self.protocol = self._make_protocol()
+        self.protocol.engine_accounts_airtime = True
         self.metrics = RunMetrics(
             scenario_name=scenario.name,
             protocol=scenario.protocol,
@@ -155,8 +175,8 @@ class Simulator:
         for snapshot in self.snapshots:
             self._push(snapshot.time_s, "topology", payload=snapshot)
         for generated in TrafficGenerator(self.scenario.traffic, self.scenario.seed).generate(self.scenario.duration_s):
-            flow_id = self._flow_id_for_packet(generated.packet)
-            self._push(generated.time_s, "inject", packet=generated.packet, payload=flow_id)
+            self._packet_flow[generated.packet.pkt_id] = generated.flow_id
+            self._push(generated.time_s, "inject", packet=generated.packet, payload=generated.flow_id)
         if isinstance(self.protocol, OLSRProtocol):
             interval = min(self.scenario.time_step_s, self.protocol.hello_interval_s)
             tick = 0.0
@@ -165,12 +185,6 @@ class Simulator:
                     self._push(tick, "tick", node=node)
                 tick += interval
         self._push(self.scenario.duration_s, "end")
-
-    def _flow_id_for_packet(self, packet: Packet) -> Optional[str]:
-        for flow in self.scenario.traffic:
-            if flow.source == packet.src and flow.destination == packet.dst:
-                return flow.flow_id
-        return None
 
     @staticmethod
     def _edge_key(u: str, v: str) -> Tuple[str, str]:
@@ -182,9 +196,40 @@ class Simulator:
             raise KeyError(f"No active link {u}->{v} at t={snapshot.time_s}")
         return edge.delay_s, edge.capacity_mbps
 
+    def _teardown_directed_link(self, time_s: float, key: Tuple[str, str]) -> None:
+        """Drop mid-transmission and queued DATA on a link that went down, and clear link state."""
+        self._link_epoch[key] = self._link_epoch.get(key, 0) + 1
+        pending_tx = self._link_tx_data.pop(key, {})
+        for tx_id, (tx_end, pkt) in pending_tx.items():
+            if tx_end > time_s:
+                self._cancelled_tx.add(tx_id)
+                self._drop_data(pkt)
+        self._data_queue_depth.pop(key, None)
+        self._link_free_at.pop(key, None)
+
+    def _handle_tx_done(self, payload: Any) -> None:
+        if isinstance(payload, tuple) and len(payload) == 3 and isinstance(payload[0], tuple):
+            key, tx_id, epoch = payload
+            link_map = self._link_tx_data.get(key)
+            if link_map is not None:
+                link_map.pop(tx_id, None)
+                if not link_map:
+                    self._link_tx_data.pop(key, None)
+            if tx_id in self._cancelled_tx or epoch != self._link_epoch.get(key, 0):
+                return
+        else:
+            key = payload
+        depth = max(0, self._data_queue_depth.get(key, 0) - 1)
+        if depth == 0:
+            self._data_queue_depth.pop(key, None)
+        else:
+            self._data_queue_depth[key] = depth
+
     def _apply_topology(self, time_s: float, snapshot: TopologySnapshot) -> None:
         new_edges = {self._edge_key(edge.u, edge.v) for edge in snapshot.edges}
         for u, v in sorted(self._active_edges - new_edges):
+            self._teardown_directed_link(time_s, (u, v))
+            self._teardown_directed_link(time_s, (v, u))
             self.protocol.on_link_change(time_s, u, v, False)
         for u, v in sorted(new_edges - self._active_edges):
             self.protocol.on_link_change(time_s, u, v, True)
@@ -244,16 +289,31 @@ class Simulator:
                 self.metrics.control_loss_tx += 1
             return
         ser = serialization_s(packet.size_bytes, capacity)
-        self._link_free_at[key] = start_tx + ser
+        tx_end = start_tx + ser
+        self._link_free_at[key] = tx_end
+        forwarded = self._copy_for_hop(packet, source)
         if is_data:
+            self._tx_seq += 1
+            tx_id = self._tx_seq
+            epoch = self._link_epoch.get(key, 0)
             self._data_queue_depth[key] = self._data_queue_depth.get(key, 0) + 1
-            self._push(start_tx + ser, "tx_done", payload=key)
+            self._link_tx_data.setdefault(key, {})[tx_id] = (tx_end, forwarded)
+            self._push(tx_end, "tx_done", payload=(key, tx_id, epoch))
+            self._push(tx_end + propagation, "arrival", node=next_hop,
+                       packet=forwarded, payload=tx_id)
         else:
             self.metrics.control_airtime_bytes += packet.size_bytes
             self.metrics.control_airtime_tx += 1
             self.metrics.control_serialization_s += ser
-        self._push(start_tx + ser + propagation, "arrival", node=next_hop,
-                   packet=self._copy_for_hop(packet, source))
+            self.protocol.account_control(
+                packet.type.name,
+                1,
+                packet.size_bytes,
+                airtime=True,
+                engine_scheduled=True,
+            )
+            self._push(tx_end + propagation, "arrival", node=next_hop,
+                       packet=forwarded)
 
     def _drain_protocol_outbound(self, time_s: float, snapshot: TopologySnapshot) -> None:
         if not isinstance(self.protocol, AODVProtocol):
@@ -284,7 +344,7 @@ class Simulator:
         return any(packet in queue for destinations in self.protocol.buffer.values() for queue in destinations.values())
 
     def _flow_for(self, packet: Packet) -> Optional[FlowMetrics]:
-        flow_id = self._packet_flow.get(packet.pkt_id) or self._flow_id_for_packet(packet)
+        flow_id = packet.flow_id or self._packet_flow.get(packet.pkt_id)
         return self.metrics.flows.get(flow_id) if flow_id else None
 
     def _drop_data(self, packet: Packet) -> None:
@@ -307,11 +367,13 @@ class Simulator:
         self._packet_status[packet.pkt_id] = "delivered"
 
     def _handle_inject(self, time_s: float, packet: Packet, flow_id: Optional[str]) -> None:
-        if flow_id is None or flow_id not in self.metrics.flows:
+        resolved_flow_id = flow_id or packet.flow_id
+        if resolved_flow_id is None or resolved_flow_id not in self.metrics.flows:
             return
-        self._packet_flow[packet.pkt_id] = flow_id
+        packet.flow_id = resolved_flow_id
+        self._packet_flow[packet.pkt_id] = resolved_flow_id
         self._packet_status[packet.pkt_id] = "pending"
-        self.metrics.flows[flow_id].sent += 1
+        self.metrics.flows[resolved_flow_id].sent += 1
         self.metrics.data_bytes_injected += packet.size_bytes
         if packet.src == packet.dst:
             self._deliver_data(time_s, packet)
@@ -328,7 +390,13 @@ class Simulator:
         elif not self._is_buffered(packet):
             self._drop_data(packet)
 
-    def _handle_arrival(self, time_s: float, node: str, packet: Packet) -> None:
+    def _handle_arrival(self, time_s: float, node: str, packet: Packet,
+                        tx_id: Optional[int] = None) -> None:
+        if tx_id is not None and tx_id in self._cancelled_tx:
+            self._cancelled_tx.discard(tx_id)
+            return
+        if packet.type == PacketType.DATA and self._packet_status.get(packet.pkt_id) == "dropped":
+            return
         if packet.type == PacketType.DATA and node == packet.dst:
             self._deliver_data(time_s, packet)
             return
@@ -391,8 +459,7 @@ class Simulator:
             if event.kind == "topology":
                 self._apply_topology(event.time, event.payload)
             elif event.kind == "tx_done":
-                key = event.payload
-                self._data_queue_depth[key] = max(0, self._data_queue_depth.get(key, 0) - 1)
+                self._handle_tx_done(event.payload)
             elif event.kind == "tick" and isinstance(self.protocol, OLSRProtocol):
                 for packet in self.protocol.tick(event.time, event.node):
                     self._send(event.time, event.node, "__broadcast__", packet, self._current_snapshot)
@@ -411,7 +478,7 @@ class Simulator:
             elif event.kind == "inject":
                 self._handle_inject(event.time, event.packet, event.payload)
             elif event.kind == "arrival":
-                self._handle_arrival(event.time, event.node, event.packet)
+                self._handle_arrival(event.time, event.node, event.packet, event.payload)
             elif event.kind == "end":
                 break
             self._record_protocol_metrics()

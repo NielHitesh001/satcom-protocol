@@ -13,6 +13,7 @@ Not a full RFC 3561 implementation.
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
@@ -81,17 +82,30 @@ class AODVProtocol(RoutingProtocol):
         self.outbound = []
         return out
 
+    def _route_expiry(self, node: str, dest: str, next_hop: str, finite_expiry_s: float) -> float:
+        if dest == next_hop and dest in self.neighbors[node]:
+            return math.inf
+        return finite_expiry_s
+
     def on_link_change(self, time_s: float, u: str, v: str, up: bool) -> None:
         if up:
             self.neighbors[u].add(v)
             self.neighbors[v].add(u)
+            existing_uv = self.routing_table[u].get(v)
+            existing_vu = self.routing_table[v].get(u)
             self.routing_table[u][v] = RouteEntry(
-                dest=v, next_hop=v, seq_no=0, hop_count=1,
-                expiry_s=time_s + self.route_timeout_s,
+                dest=v,
+                next_hop=v,
+                seq_no=existing_uv.seq_no if existing_uv is not None else 0,
+                hop_count=1,
+                expiry_s=math.inf,
             )
             self.routing_table[v][u] = RouteEntry(
-                dest=u, next_hop=u, seq_no=0, hop_count=1,
-                expiry_s=time_s + self.route_timeout_s,
+                dest=u,
+                next_hop=u,
+                seq_no=existing_vu.seq_no if existing_vu is not None else 0,
+                hop_count=1,
+                expiry_s=math.inf,
             )
         else:
             self.neighbors[u].discard(v)
@@ -133,15 +147,11 @@ class AODVProtocol(RoutingProtocol):
             },
         )
         targets = precursors if precursors else set(self.neighbors[node])
-        if not targets:
+        for t in sorted(targets):
             self.account_control("RERR", 1, rerr_size)
-            self.outbound.append(Outbound(node=node, packet=rerr, next_hop="__broadcast__"))
-        else:
-            for t in sorted(targets):
-                self.account_control("RERR", 1, rerr_size)
-                self.outbound.append(
-                    Outbound(node=node, packet=rerr, next_hop=t)
-                )
+            self.outbound.append(
+                Outbound(node=node, packet=rerr, next_hop=t)
+            )
 
     def next_hop(self, node: str, destination: str, time_s: float) -> Optional[str]:
         if node == destination:
@@ -170,11 +180,16 @@ class AODVProtocol(RoutingProtocol):
             return None
         nh = self.next_hop(node, packet.dst, time_s)
         if nh is not None:
-            # Track precursor: who sent us this packet may need RERR later
+            # Track precursor and refresh active route lifetimes on DATA usage
             prev = packet.path[-1] if packet.path else None
             entry = self.routing_table[node].get(packet.dst)
-            if entry is not None and prev and prev != node:
-                entry.precursors.add(prev)
+            if entry is not None:
+                entry.expiry_s = max(entry.expiry_s, time_s + self.route_timeout_s)
+                if prev and prev != node:
+                    entry.precursors.add(prev)
+            nh_entry = self.routing_table[node].get(nh)
+            if nh_entry is not None:
+                nh_entry.expiry_s = max(nh_entry.expiry_s, time_s + self.route_timeout_s)
             return nh
         buf = self.buffer[node][packet.dst]
         if len(buf) < self.buffer_limit:
@@ -234,7 +249,7 @@ class AODVProtocol(RoutingProtocol):
                 "hop_count": 0,
             },
         )
-        self.account_control("RREQ", max(1, len(self.neighbors[origin])), rreq.size_bytes)
+        self.account_control("RREQ", len(self.neighbors[origin]), rreq.size_bytes)
         self.outbound.append(Outbound(node=origin, packet=rreq, next_hop="__broadcast__"))
 
     def _emit_rrep(
@@ -297,10 +312,8 @@ class AODVProtocol(RoutingProtocol):
                 next_hop=prev_hop,
                 seq_no=incoming_seq,
                 hop_count=hop,
-                expiry_s=time_s + self.route_timeout_s,
+                expiry_s=self._route_expiry(node, origin, prev_hop, time_s + self.route_timeout_s),
             )
-        else:
-            existing.precursors.add(prev_hop)
 
         dest = p["dest"]
 
@@ -325,11 +338,16 @@ class AODVProtocol(RoutingProtocol):
                 and route.hop_count >= 1
             ):
                 # Gratuitous RREP toward dest is omitted; reply toward origin
+                rem_lifetime = (
+                    self.route_timeout_s
+                    if math.isinf(route.expiry_s)
+                    else (route.expiry_s - time_s)
+                )
                 self._emit_rrep(
                     time_s, node, origin, dest,
                     dest_seq=route.seq_no,
                     hop_count=route.hop_count,
-                    lifetime=route.expiry_s - time_s,
+                    lifetime=rem_lifetime,
                 )
                 # Record precursor on the forward route
                 route.precursors.add(prev_hop)
@@ -338,7 +356,7 @@ class AODVProtocol(RoutingProtocol):
         if packet.ttl > 1:
             packet.ttl -= 1
             p["hop_count"] = hop
-            self.account_control("RREQ", max(0, len(self.neighbors[node]) - 1), packet.size_bytes)
+            self.account_control("RREQ", len(self.neighbors[node]), packet.size_bytes)
             return "__broadcast__"
         return None
 
@@ -350,16 +368,20 @@ class AODVProtocol(RoutingProtocol):
         prev = packet.path[-1] if packet.path else dest
 
         existing = self.routing_table[node].get(dest)
-        if existing is None or hop <= existing.hop_count or existing.expiry_s < time_s:
+        incoming_seq = p["dest_seq"]
+        if (
+            existing is None
+            or existing.expiry_s < time_s
+            or incoming_seq > existing.seq_no
+            or (incoming_seq == existing.seq_no and hop < existing.hop_count)
+        ):
             self.routing_table[node][dest] = RouteEntry(
                 dest=dest,
                 next_hop=prev,
-                seq_no=p["dest_seq"],
+                seq_no=incoming_seq,
                 hop_count=hop,
-                expiry_s=time_s + p["lifetime"],
+                expiry_s=self._route_expiry(node, dest, prev, time_s + p["lifetime"]),
             )
-        else:
-            existing.precursors.add(prev)
 
         if node == p["origin"]:
             self.pending[node].pop(dest, None)
@@ -368,6 +390,13 @@ class AODVProtocol(RoutingProtocol):
             buffered = self.buffer[node].pop(dest, [])
             nh = self.next_hop(node, dest, time_s)
             if nh:
+                if buffered:
+                    entry = self.routing_table[node].get(dest)
+                    if entry is not None:
+                        entry.expiry_s = max(entry.expiry_s, time_s + self.route_timeout_s)
+                    nh_entry = self.routing_table[node].get(nh)
+                    if nh_entry is not None:
+                        nh_entry.expiry_s = max(nh_entry.expiry_s, time_s + self.route_timeout_s)
                 for data_pkt in buffered:
                     self.outbound.append(Outbound(node=node, packet=data_pkt, next_hop=nh))
             return None
@@ -385,6 +414,7 @@ class AODVProtocol(RoutingProtocol):
         if not unreachable:
             return None
 
+        sender = packet.path[-1] if packet.path else packet.src
         table = self.routing_table[node]
         newly_unreachable: List[Tuple[str, int]] = []
         precursors: Set[str] = set()
@@ -392,15 +422,12 @@ class AODVProtocol(RoutingProtocol):
             dest = item["dest"]
             seq = item.get("seq", 0)
             entry = table.get(dest)
-            if entry is None:
+            if entry is None or entry.next_hop != sender:
                 continue
-            # Invalidate if this route used a next hop that led toward the broken path
-            # Simplified: invalidate if seq is not older
-            if entry.seq_no <= seq or entry.expiry_s < time_s:
-                precursors |= entry.precursors
-                newly_unreachable.append((dest, max(entry.seq_no, seq)))
-                del table[dest]
-                self.record_event(time_s, "route_fail", node, dest, "RERR")
+            precursors |= entry.precursors
+            newly_unreachable.append((dest, max(entry.seq_no, seq)))
+            del table[dest]
+            self.record_event(time_s, "route_fail", node, dest, "RERR")
 
         if not newly_unreachable or packet.ttl <= 1:
             return None
@@ -410,12 +437,8 @@ class AODVProtocol(RoutingProtocol):
         packet.payload = {
             "unreachable": [{"dest": d, "seq": s} for d, s in newly_unreachable],
         }
-        targets = precursors if precursors else set(self.neighbors[node]) - {packet.path[-1] if packet.path else ""}
-        if not targets:
-            self.account_control("RERR", 1, packet.size_bytes)
-            return "__broadcast__"
-        # Unicast to each precursor via outbound
-        for t in targets:
+        targets = precursors if precursors else (set(self.neighbors[node]) - {sender})
+        for t in sorted(targets):
             self.account_control("RERR", 1, packet.size_bytes)
             self.outbound.append(
                 Outbound(

@@ -15,6 +15,7 @@ from routing.base import Packet, PacketType
 class GeneratedPacket:
     time_s: float
     packet: Packet
+    flow_id: str = ""
 
 
 class TrafficGenerator:
@@ -43,8 +44,9 @@ class TrafficGenerator:
                     size_bytes=flow.packet_size_bytes,
                     creation_time_s=t,
                     path=[flow.source],
+                    flow_id=flow.flow_id,
                 )
-                events.append(GeneratedPacket(time_s=t, packet=pkt))
+                events.append(GeneratedPacket(time_s=t, packet=pkt, flow_id=flow.flow_id))
                 t += interval
         events.sort(key=lambda e: e.time_s)
         return events

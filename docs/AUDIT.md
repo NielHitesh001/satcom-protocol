@@ -203,3 +203,11 @@ TLE → Satrec → sgp4(jd,fr) TEME → teme_to_ecef(GMST) → ECEF km
 - Practical predictive: range-rate clamp (±50 km/s) and milder preference for closing links.
 - `scenarios/walker_compare.yaml` for multi-protocol comparisons (synthetic).
 - See `docs/PHASE7.md`.
+
+## Phase 1 correctness pass (2026-12-16)
+
+- `links.py`: `elevation_deg` now uses the WGS-84 geodetic surface normal instead of the geocentric vector; `compute_snapshot` gates ground–satellite links on range, `elevation > 0`, and `elevation >= min_elevation_deg` without calling spherical `los_clear` (which previously blocked non-equatorial ground sites whose WGS-84 radius is below `WGS84_A`).
+- `traffic.py`, `engine.py`: `flow_id` is carried directly from `TrafficGenerator` to `RunMetrics` (removing `_flow_id_for_packet` `(src, dst)` lookup); `Simulator` validates unknown flow endpoints and satellite/ground-site name collisions with `ValueError` at startup.
+- `engine.py`: link-down events drop DATA whose serialization has not finished (`tx_end > time_s`, including queued packets), cancel their pending arrivals, and clear queue depth and link busy time.
+- `routing/aodv.py`: `_handle_rerr` only invalidates routes whose `next_hop` is the RERR sender; `_handle_rrep` replaces active routes only on newer `dest_seq` or equal `dest_seq` with fewer hops; DATA forwarding refreshes active route lifetimes and direct neighbour routes remain valid while the link stays up; `_handle_rreq` no longer adds `prev_hop` as a precursor of the reverse route.
+- `routing/*`, `engine.py`: control-message and byte counts match engine-scheduled control transmissions 1:1, including flood forwards. See `docs/PHASE1.md`.

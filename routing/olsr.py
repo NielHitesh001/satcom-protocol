@@ -139,7 +139,7 @@ class OLSRProtocol(RoutingProtocol):
             prev = packet.path[-1] if packet.path else packet.src
             if packet.ttl > 1 and prev in self.mpr_selectors[node]:
                 packet.ttl -= 1
-                self.account_control("TC", max(0, len(self.neighbors[node]) - 1), packet.size_bytes)
+                self.account_control("TC", len(self.neighbors[node]), packet.size_bytes)
                 return "__broadcast__"
             return None
 
@@ -165,7 +165,7 @@ class OLSRProtocol(RoutingProtocol):
                     "mpr": sorted(self.mpr[node]),
                 },
             )
-            self.account_control("HELLO", max(1, len(self.neighbors[node])), pkt.size_bytes)
+            self.account_control("HELLO", len(self.neighbors[node]), pkt.size_bytes)
             out.append(pkt)
 
         if time_s - self.last_tc[node] >= self.tc_interval_s:
@@ -187,7 +187,7 @@ class OLSRProtocol(RoutingProtocol):
                     "neighbors": sorted(self.neighbors[node]),
                 },
             )
-            self.account_control("TC", max(1, len(self.neighbors[node])), pkt.size_bytes)
+            self.account_control("TC", len(self.neighbors[node]), pkt.size_bytes)
             out.append(pkt)
 
         self._recompute(node, time_s)
