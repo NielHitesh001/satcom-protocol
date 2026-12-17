@@ -235,7 +235,13 @@ def main() -> None:
                         "data_class": "synthetic_walker",
                         "oracle_label": (
                             "optimistic_benchmark"
-                            if proto in ("predictive", "oracle", "predictive_oracle")
+                            if proto
+                            in (
+                                "predictive",
+                                "instantaneous_shortest_path",
+                                "oracle",
+                                "predictive_oracle",
+                            )
                             else "candidate"
                         ),
                     }

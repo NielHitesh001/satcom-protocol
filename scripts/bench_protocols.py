@@ -199,7 +199,15 @@ def run_benchmark(
                 row: Dict[str, Any] = {
                     "protocol": proto,
                     "protocol_role": (
-                        "benchmark_only" if proto in {"predictive", "oracle"} else "candidate"
+                        "benchmark_only"
+                        if proto
+                        in {
+                            "predictive",
+                            "instantaneous_shortest_path",
+                            "oracle",
+                            "predictive_oracle",
+                        }
+                        else "candidate"
                     ),
                     "n_sats": int(n),
                     "n_planes": int(eff_planes),

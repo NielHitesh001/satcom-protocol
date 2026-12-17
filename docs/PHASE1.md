@@ -43,12 +43,12 @@
 
 ## 2. Before vs After (`scenarios/example.yaml`, seed 42, 180 s)
 
-> `predictive` is a zero-control benchmark, not a deployable protocol.
+> `predictive` is a zero-control instantaneous-shortest-path benchmark, not a deployable protocol.
 
 | Protocol | Metric | Phase 0 (Before) | Phase 1 (After) | Reason for Change |
 |----------|--------|-----------------:|----------------:|-------------------|
 | All | Ground–sat edges across snapshots | 0 | **6** | Non-equatorial ground sites (`12.97°–28.61°`) no longer blocked by spherical `los_clear` |
-| `predictive` *(benchmark)* | Delivery / Mean Lat / p95 Lat | 39/39 · 0.0595 s · 0.0781 s | 39/39 · 0.0595 s · 0.0781 s | Unchanged sat–sat shortest paths for `f1`, `f2` |
+| `predictive` *(instantaneous shortest path, zero control cost)* | Delivery / Mean Lat / p95 Lat | 39/39 · 0.0595 s · 0.0781 s | 39/39 · 0.0595 s · 0.0781 s | Unchanged sat–sat shortest paths for `f1`, `f2` |
 | `practical_predictive` | Delivery / `LINK_NOTIFY` / Peak State | 39/39 · 27 · 7,344 B | 39/39 · **28** · **8,064 B** | Newly valid ground–satellite link notifications and routes |
 | `aodv` | Delivery / Mean Lat / p95 Lat | 39/39 · 0.0693 s · 0.1509 s | 39/39 · **0.0638 s** · **0.0781 s** | Active DATA routes & neighbour links no longer expire mid-flow at `t=60/120 s` |
 | `aodv` | `control_sent` vs `control_airtime_tx` | 179 vs 230 | **84 vs 84** | Exact scheduled-tx accounting + fewer rediscoveries and no equal-hop RREP churn |

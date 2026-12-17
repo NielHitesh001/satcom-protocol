@@ -46,7 +46,7 @@ PYTHONPATH=. python scripts/bench_topology.py
 | `engine.py` | Chronological `heapq` event queue (topology / tick / inject / arrival) |
 | `orbit.py` | TLE load, SGP4, TEME→ECEF (GMST), vectorized time-grid GMST |
 | `links.py` | LOS, elevation, range; **3-D spatial hash** for sat–sat pairs |
-| `routing/` | AODV, OLSR, practical predictive, oracle predictive |
+| `routing/` | AODV, OLSR, practical predictive, instantaneous shortest path (`predictive`), future-snapshot oracle (`oracle`) |
 | `metrics.py` | Delivery, loss, residual, p50/p95/p99 latency (null if undefined) |
 | `experiments/` | Multi-seed protocol comparison runner |
 | `docs/` | AUDIT, ENGINE, PHASE2–PHASE7 |
@@ -64,7 +64,8 @@ Residual = in-flight or still buffered at termination (not counted as a network 
 
 | Protocol | Role |
 |----------|------|
-| `predictive` / `oracle` | Perfect future topology — **benchmark only**, not deployable |
+| `oracle` / `predictive_oracle` | Future-snapshot minimum-delivery-time oracle — **benchmark only**, not deployable |
+| `predictive` / `instantaneous_shortest_path` | Instantaneous shortest path, zero control cost (per-snapshot min-hop alias retained for compatibility) — **benchmark only**, not deployable |
 | `practical_predictive` | Live graph + range-rate residual lifetime weighting |
 | `aodv` | On-demand RREQ/RREP, intermediate RREP, RERR, DATA buffer |
 | `olsr` | HELLO/TC, greedy MPR, topology hold-time expiry |
@@ -80,7 +81,7 @@ Latencies include light-time + serialization (event-queue engine).
 
 | Protocol | Delivery | Residual | Mean latency | Control |
 |----------|----------|----------|--------------|---------|
-| predictive (oracle) | 1.000 | 0 | ~0.060 s | 0 |
+| `predictive` (instantaneous shortest path, zero control cost) | 1.000 | 0 | ~0.060 s | 0 |
 | practical_predictive | 1.000 | 0 | ~0.060 s | 288 |
 | aodv | 1.000 | 0 | ~0.069 s | 179 |
 | olsr | 0.974 | 0 | ~0.059 s | 15016 |

@@ -36,6 +36,7 @@ class LinkEdge:
     delay_s: float
     capacity_mbps: float
     distance_km: float
+    loss_prob: Optional[float] = None
 
 
 @dataclass
@@ -54,8 +55,13 @@ class TopologySnapshot:
                 self.edge_index[key] = e
 
 
-def los_clear(p1: np.ndarray, p2: np.ndarray, earth_radius_km: float = WGS84_A) -> bool:
-    """True if the segment p1–p2 does not pass closer than Earth radius to origin."""
+def los_clear(
+    p1: np.ndarray,
+    p2: np.ndarray,
+    earth_radius_km: float = WGS84_A,
+    min_altitude_km: float = 0.0,
+) -> bool:
+    """True if the segment p1–p2 does not pass closer than earth_radius_km + min_altitude_km to origin."""
     d = p2 - p1
     a = float(np.dot(d, d))
     if a < 1e-12:
@@ -63,7 +69,7 @@ def los_clear(p1: np.ndarray, p2: np.ndarray, earth_radius_km: float = WGS84_A) 
     t = -float(np.dot(p1, d)) / a
     t_clamped = float(np.clip(t, 0.0, 1.0))
     closest = p1 + t_clamped * d
-    return float(np.linalg.norm(closest)) >= earth_radius_km - 1e-3
+    return float(np.linalg.norm(closest)) >= (earth_radius_km + min_altitude_km) - 1e-3
 
 
 def _wgs84_geodetic_normal(ecef: np.ndarray) -> np.ndarray:
@@ -199,7 +205,7 @@ def compute_snapshot(
         for u, v in pairs:
             p1, p2 = sat_positions[u], sat_positions[v]
             dist = float(np.linalg.norm(p2 - p1))
-            if dist <= params.max_range_km and los_clear(p1, p2):
+            if dist <= params.max_range_km and los_clear(p1, p2, WGS84_A, params.min_grazing_altitude_km):
                 candidates.append((dist, u, v))
 
         # A satellite has a finite number of steerable ISL terminals.  When a
@@ -207,17 +213,21 @@ def compute_snapshot(
         degree: Dict[str, int] = defaultdict(int)
         degree_cap = params.max_isl_degree
         ordered_candidates = sorted(candidates) if degree_cap is not None else candidates
+        isl_cap = params.effective_isl_capacity_mbps()
+        isl_loss = params.effective_isl_loss_prob()
         for dist, u, v in ordered_candidates:
             if degree_cap is not None and (degree[u] >= degree_cap or degree[v] >= degree_cap):
                 continue
             delay = dist / C_LIGHT_KM_S
-            edges.append(LinkEdge(u, v, delay, params.capacity_mbps, dist))
+            edges.append(LinkEdge(u, v, delay, isl_cap, dist, isl_loss))
             adj[u].add(v)
             adj[v].add(u)
             degree[u] += 1
             degree[v] += 1
 
     if include_ground_sat:
+        gnd_cap = params.effective_ground_capacity_mbps()
+        gnd_loss = params.effective_ground_loss_prob()
         for g in gnd_names:
             gp = ground_positions[g]
             for s in sat_names:
@@ -231,7 +241,7 @@ def compute_snapshot(
                 if elev <= 0.0 or elev < params.min_elevation_deg:
                     continue
                 delay = dist / C_LIGHT_KM_S
-                edges.append(LinkEdge(g, s, delay, params.capacity_mbps, dist))
+                edges.append(LinkEdge(g, s, delay, gnd_cap, dist, gnd_loss))
                 adj[g].add(s)
                 adj[s].add(g)
 

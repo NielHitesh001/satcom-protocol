@@ -20,7 +20,8 @@
 | `routing/base.py` | 91 | `Packet`, `RoutingProtocol` ABC |
 | `routing/aodv.py` | 265 | Simplified AODV (buffer + RREQ/RREP) |
 | `routing/olsr.py` | 249 | Simplified OLSR (HELLO/TC + greedy MPR) |
-| `routing/predictive.py` | 105 | Perfect-knowledge oracle (not deployable) |
+| `routing/predictive.py` | 115 | Instantaneous shortest path, zero control cost (not deployable) |
+| `routing/oracle.py` | 125 | Future-snapshot minimum-delivery-time oracle (not deployable) |
 | `tests/*` | ~350 | Geometry, static routing, engine smoke tests |
 
 **Packet lifecycle (current):**
@@ -226,3 +227,11 @@ TLE → Satrec → sgp4(jd,fr) TEME → teme_to_ecef(GMST) → ECEF km
 - `orbit.py`, `engine.py`: added `load_omm_csv` (`sgp4.omm`), keyed satellites by canonical NORAD catalog ID (preserving `SatelliteState.name` as a label), added Alpha-5 and 6-digit NORAD ID parsing (`parse_norad_id`), and resolved flow endpoints by NORAD ID, Alpha-5 ID, or unambiguous label.
 - `config.py`, `metrics.py`, `engine.py`: recorded `fetched_utc` and `element_epoch_utc` in run manifests, added a `> 7` days element-epoch age warning, and defaulted `live: true` / `start_time_utc: "live"` runs to current UTC.
 - `constellation.py`, `tests/test_phase4_constellation.py`: stopped writing generated synthetic TLEs into `data/` (using temporary directories instead). See `docs/PHASE3.md`.
+
+## Phase 4 model fidelity pass (2026-12-17)
+
+- `config.py`, `links.py`, `tests/test_isl_degree_limit.py`: cherry-picked opt-in `max_isl_degree` cap (keeping default snapshot order unchanged when unset) and added non-negative integer validation in `Scenario.validate()`.
+- `config.py`, `links.py`: added opt-in `min_grazing_altitude_km` (default `0.0`) checking chord closest-approach altitude above `WGS84_A` for sat–sat line of sight (`ground ↔ sat` links remain gated by range and elevation only).
+- `config.py`, `links.py`, `engine.py`: added opt-in `isl_capacity_mbps`, `ground_capacity_mbps`, `isl_loss_prob`, and `ground_loss_prob` overrides on `LinkParams` and per-edge propagation in `TopologySnapshot` / `Simulator._send`.
+- `config.py`, `engine.py`: added opt-in `max_transmitters_per_node` (default `None`) limiting concurrent outgoing transmissions per node while pipelining back-to-back packets on the same directed link and releasing torn-down DATA reservations.
+- `routing/oracle.py`, `routing/predictive.py`, `engine.py`, `docs/*`: renamed `predictive` behaviour in docs to **"instantaneous shortest path, zero control cost"** (alias `instantaneous_shortest_path`) and added a separate `OracleProtocol` (`oracle` / `predictive_oracle`) that plans earliest-arrival paths across future snapshots (accounting for serialization, propagation, and teardown deadlines). See `docs/PHASE4.md`.

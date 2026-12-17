@@ -1,9 +1,12 @@
 """
-predictive.py – Oracle / predictive baseline that uses the known future topology.
+predictive.py – Instantaneous shortest-path baseline, zero control cost.
 
-Because the orbital motion is deterministic, the simulator can pre-compute
-shortest paths for every time window. This serves as a lower-bound reference
-for latency and delivery ratio.
+Pre-computes unweighted minimum-hop shortest paths within each individual
+topology snapshot, incurring zero control overhead. Unlike `OracleProtocol`
+(`oracle`), it does not optimize across future snapshot transitions or
+serialization/propagation delays — it routes strictly on the instantaneous
+graph of the current snapshot. Kept under the `predictive` name as an alias
+for `instantaneous_shortest_path`; benchmark only, not a deployable protocol.
 """
 
 from __future__ import annotations

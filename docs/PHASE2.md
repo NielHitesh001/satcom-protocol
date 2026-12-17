@@ -23,7 +23,7 @@
 
 | Protocol | Delivery | Residual | Control |
 |----------|----------|----------|--------|
-| predictive (oracle) | 1.000 | 0 | 0 |
+| `predictive` *(instantaneous shortest path, zero control cost)* | 1.000 | 0 | 0 |
 | practical_predictive | 1.000 | 0 | 288 |
 | aodv | 1.000 | 0 | 179 |
 | olsr | 0.974 | 0 | 15016 |
@@ -49,7 +49,7 @@ Conservation `sent = delivered + dropped + residual` holds.
 
 ### Before vs After Benchmark (`scripts/bench_protocols.py`, synthetic Walker, 30 s simulated, 60 s timeout)
 
-> `predictive` is a zero-control benchmark, not a deployable protocol. Artefacts saved in `outputs/phase2_performance/`.
+> `predictive` is an instantaneous shortest-path, zero control cost benchmark, not a deployable protocol. Artefacts saved in `outputs/phase2_performance/`.
 
 | Protocol | N | Phase 0 Wall (s) | Phase 2 Wall (s) | Target | Delivery Ratio | `control_sent` | Events |
 |----------|---|-----------------:|-----------------:|--------|---------------:|---------------:|-------:|

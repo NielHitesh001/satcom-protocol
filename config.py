@@ -56,6 +56,24 @@ class LinkParams:
     loss_prob: float = 0.0          # Bernoulli drop on each transmission
     queue_limit: int = 64           # max DATA packets waiting per directed link
     max_isl_degree: Optional[int] = None
+    min_grazing_altitude_km: float = 0.0
+    isl_capacity_mbps: Optional[float] = None
+    ground_capacity_mbps: Optional[float] = None
+    isl_loss_prob: Optional[float] = None
+    ground_loss_prob: Optional[float] = None
+    max_transmitters_per_node: Optional[int] = None
+
+    def effective_isl_capacity_mbps(self) -> float:
+        return self.capacity_mbps if self.isl_capacity_mbps is None else self.isl_capacity_mbps
+
+    def effective_ground_capacity_mbps(self) -> float:
+        return self.capacity_mbps if self.ground_capacity_mbps is None else self.ground_capacity_mbps
+
+    def effective_isl_loss_prob(self) -> float:
+        return self.loss_prob if self.isl_loss_prob is None else self.isl_loss_prob
+
+    def effective_ground_loss_prob(self) -> float:
+        return self.loss_prob if self.ground_loss_prob is None else self.ground_loss_prob
 
 
 @dataclass
@@ -69,7 +87,7 @@ class Scenario:
     ground_sites: List[GroundSite]
     traffic: List[TrafficFlow]
     link: LinkParams
-    protocol: str                    # "aodv" | "olsr" | "predictive"
+    protocol: str                    # "aodv" | "olsr" | "predictive" | "oracle" | "practical_predictive"
     seed: int = 42
     # Optional subset of satellites to keep runtime small
     sat_subset: Optional[List[str]] = None
@@ -132,7 +150,15 @@ class Scenario:
             raise ValueError("duration_s must be finite and non-negative")
         if not math.isfinite(self.time_step_s) or self.time_step_s <= 0:
             raise ValueError("time_step_s must be finite and positive")
-        if self.protocol not in {"aodv", "olsr", "predictive", "oracle", "practical_predictive"}:
+        if self.protocol not in {
+            "aodv",
+            "olsr",
+            "predictive",
+            "instantaneous_shortest_path",
+            "oracle",
+            "predictive_oracle",
+            "practical_predictive",
+        }:
             raise ValueError(f"Unsupported protocol: {self.protocol!r}")
         if self.max_sats is not None and self.max_sats <= 0:
             raise ValueError("max_sats must be positive when provided")
@@ -147,6 +173,33 @@ class Scenario:
             raise ValueError("link.loss_prob must be finite and within [0, 1]")
         if self.link.queue_limit < 0:
             raise ValueError("link.queue_limit must be non-negative")
+        if self.link.max_isl_degree is not None:
+            if (
+                isinstance(self.link.max_isl_degree, bool)
+                or not isinstance(self.link.max_isl_degree, int)
+                or self.link.max_isl_degree < 0
+            ):
+                raise ValueError("link.max_isl_degree must be a non-negative integer when provided")
+        if (
+            not math.isfinite(self.link.min_grazing_altitude_km)
+            or self.link.min_grazing_altitude_km < 0
+        ):
+            raise ValueError("link.min_grazing_altitude_km must be finite and non-negative")
+        for cap_name in ("isl_capacity_mbps", "ground_capacity_mbps"):
+            cap_val = getattr(self.link, cap_name)
+            if cap_val is not None and (not math.isfinite(cap_val) or cap_val <= 0):
+                raise ValueError(f"link.{cap_name} must be finite and positive when provided")
+        for loss_name in ("isl_loss_prob", "ground_loss_prob"):
+            loss_val = getattr(self.link, loss_name)
+            if loss_val is not None and (not math.isfinite(loss_val) or not 0 <= loss_val <= 1):
+                raise ValueError(f"link.{loss_name} must be finite and within [0, 1] when provided")
+        if self.link.max_transmitters_per_node is not None:
+            if (
+                isinstance(self.link.max_transmitters_per_node, bool)
+                or not isinstance(self.link.max_transmitters_per_node, int)
+                or self.link.max_transmitters_per_node <= 0
+            ):
+                raise ValueError("link.max_transmitters_per_node must be a positive integer when provided")
 
         site_names = [site.name for site in self.ground_sites]
         if any(not name.strip() for name in site_names) or len(site_names) != len(set(site_names)):

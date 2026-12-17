@@ -6,8 +6,10 @@ Uses only information available at the current time:
   - Estimated residual link lifetime from range-rate between snapshots
   - Configurable prediction horizon
 
-Unlike PredictiveProtocol (oracle), this does not use future snapshots.
-Schedule distribution cost is modelled as periodic control messages.
+Unlike `predictive` (instantaneous shortest path, zero control cost) or
+`oracle` (future-snapshot minimum-delivery-time benchmark), this does not use
+precomputed snapshot tables. Schedule distribution cost is modelled as periodic
+control messages.
 """
 
 from __future__ import annotations

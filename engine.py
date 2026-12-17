@@ -24,6 +24,7 @@ from routing.aodv import AODVProtocol
 from routing.base import Packet, PacketType, RoutingProtocol
 from routing.control_sizes import ControlSizeModel, serialization_s
 from routing.olsr import OLSRProtocol
+from routing.oracle import OracleProtocol
 from routing.practical_predictive import PracticalPredictiveProtocol
 from routing.predictive import PredictiveProtocol
 from traffic import TrafficGenerator
@@ -71,6 +72,8 @@ class Simulator:
         self._cancelled_tx: Set[int] = set()
         self._link_epoch: Dict[Tuple[str, str], int] = {}
         self.queue_limit = max(0, int(scenario.link.queue_limit))
+        self.max_transmitters_per_node: Optional[int] = scenario.link.max_transmitters_per_node
+        self._node_tx_slots: Dict[str, List[List[Tuple[float, float, Tuple[str, str], bool]]]] = {}
         self._packet_flow: Dict[int, str] = {}
         self._packet_status: Dict[int, str] = {}
 
@@ -206,8 +209,12 @@ class Simulator:
 
     def _make_protocol(self) -> RoutingProtocol:
         name = self.scenario.protocol.lower()
-        if name in {"predictive", "oracle"}:
+        if name in {"predictive", "instantaneous_shortest_path"}:
             protocol = PredictiveProtocol(self.nodes)
+            protocol.load_snapshots(self.snapshots)
+            return protocol
+        if name in {"oracle", "predictive_oracle"}:
+            protocol = OracleProtocol(self.nodes)
             protocol.load_snapshots(self.snapshots)
             return protocol
         if name == "practical_predictive":
@@ -255,6 +262,35 @@ class Simulator:
             raise KeyError(f"No active link {u}->{v} at t={snapshot.time_s}")
         return edge.delay_s, edge.capacity_mbps
 
+    def _edge_loss_prob(self, snapshot: TopologySnapshot, u: str, v: str) -> float:
+        edge = snapshot.edge_index.get(self._edge_key(u, v))
+        if edge is not None and edge.loss_prob is not None:
+            return edge.loss_prob
+        if u in self.ground_positions or v in self.ground_positions:
+            return self.scenario.link.effective_ground_loss_prob()
+        return self.scenario.link.effective_isl_loss_prob()
+
+    def _select_tx_slot(
+        self, time_s: float, source: str, link_ready: float
+    ) -> Tuple[Optional[int], float]:
+        """Select a transmitter slot on `source` and return (slot_idx, start_tx)."""
+        if self.max_transmitters_per_node is None:
+            return None, link_ready
+        slots = self._node_tx_slots.setdefault(
+            source, [[] for _ in range(self.max_transmitters_per_node)]
+        )
+        slot_free: List[float] = []
+        for idx in range(len(slots)):
+            active = [entry for entry in slots[idx] if entry[1] > time_s]
+            slots[idx] = active
+            slot_free.append(max((entry[1] for entry in active), default=time_s))
+        ready_indices = [idx for idx, free_at in enumerate(slot_free) if free_at <= link_ready]
+        if ready_indices:
+            chosen = max(ready_indices, key=lambda idx: (slot_free[idx], -idx))
+            return chosen, link_ready
+        chosen = min(range(len(slots)), key=lambda idx: (slot_free[idx], idx))
+        return chosen, slot_free[chosen]
+
     def _teardown_directed_link(self, time_s: float, key: Tuple[str, str]) -> None:
         """Drop mid-transmission and queued DATA on a link that went down, and clear link state."""
         self._link_epoch[key] = self._link_epoch.get(key, 0) + 1
@@ -265,6 +301,14 @@ class Simulator:
                 self._drop_data(pkt)
         self._data_queue_depth.pop(key, None)
         self._link_free_at.pop(key, None)
+        if self.max_transmitters_per_node is not None and key[0] in self._node_tx_slots:
+            slots = self._node_tx_slots[key[0]]
+            for idx in range(len(slots)):
+                slots[idx] = [
+                    (st, en, k, is_d)
+                    for st, en, k, is_d in slots[idx]
+                    if en > time_s and not (k == key and is_d)
+                ]
 
     def _handle_tx_done(self, payload: Any) -> None:
         if isinstance(payload, tuple) and len(payload) == 3 and isinstance(payload[0], tuple):
@@ -336,13 +380,15 @@ class Simulator:
             return
 
         key = (source, next_hop)
-        start_tx = max(time_s, self._link_free_at.get(key, time_s))
+        link_ready = max(time_s, self._link_free_at.get(key, time_s))
+        slot_idx, start_tx = self._select_tx_slot(time_s, source, link_ready)
         is_data = packet.type == PacketType.DATA
         if is_data and start_tx > time_s and self._data_queue_depth.get(key, 0) >= self.queue_limit:
             self._drop_data(packet)
             return
 
-        if self._rng.random() < self.scenario.link.loss_prob:
+        edge_loss_prob = self._edge_loss_prob(snapshot, source, next_hop)
+        if self._rng.random() < edge_loss_prob:
             if is_data:
                 self._drop_data(packet)
             else:
@@ -351,6 +397,8 @@ class Simulator:
         ser = serialization_s(packet.size_bytes, capacity)
         tx_end = start_tx + ser
         self._link_free_at[key] = tx_end
+        if slot_idx is not None:
+            self._node_tx_slots[source][slot_idx].append((start_tx, tx_end, key, is_data))
         forwarded = self._copy_for_hop(packet, source)
         if is_data:
             self._tx_seq += 1
