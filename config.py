@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -74,6 +75,8 @@ class Scenario:
     max_sats: Optional[int] = 50
     # Optional override of ControlSizeModel fields. Absent → built-in defaults.
     control_sizes: Optional[Dict[str, Any]] = None
+    # Live mode defaults start_time_utc to current UTC when omitted or set to "live"/"now".
+    live: bool = False
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "Scenario":
@@ -82,9 +85,18 @@ class Scenario:
         sites = [GroundSite(**s) for s in d.get("ground_sites", [])]
         flows = [TrafficFlow(**f) for f in d.get("traffic", [])]
         link = LinkParams(**d.get("link", {}))
+        live = bool(d.get("live", False))
+        raw_start = d.get("start_time_utc")
+        if isinstance(raw_start, str) and raw_start.strip().lower() in {"live", "now"}:
+            live = True
+            start_time_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        elif live and (raw_start is None or (isinstance(raw_start, str) and not raw_start.strip())):
+            start_time_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        else:
+            start_time_utc = d["start_time_utc"]
         scenario = cls(
             name=d.get("name", "unnamed"),
-            start_time_utc=d["start_time_utc"],
+            start_time_utc=start_time_utc,
             duration_s=float(d["duration_s"]),
             time_step_s=float(d.get("time_step_s", 10.0)),
             tle_path=d["tle_path"],
@@ -97,6 +109,7 @@ class Scenario:
             sat_subset=d.get("sat_subset"),
             max_sats=d.get("max_sats", 50),
             control_sizes=d.get("control_sizes"),
+            live=live,
         )
         scenario.validate()
         return scenario
@@ -105,6 +118,11 @@ class Scenario:
         """Reject values that would make event timing or metrics ambiguous."""
         if not self.name.strip():
             raise ValueError("name must be non-empty")
+        if self.live and (not self.start_time_utc.strip() or self.start_time_utc.strip().lower() in {"live", "now"}):
+            self.start_time_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        elif isinstance(self.start_time_utc, str) and self.start_time_utc.strip().lower() in {"live", "now"}:
+            self.live = True
+            self.start_time_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         if not self.start_time_utc.strip():
             raise ValueError("start_time_utc must be non-empty")
         if not self.tle_path.strip():

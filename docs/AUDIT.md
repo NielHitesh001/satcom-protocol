@@ -219,3 +219,10 @@ TLE → Satrec → sgp4(jd,fr) TEME → teme_to_ecef(GMST) → ECEF km
 - `routing/olsr.py`: deferred route and MPR recomputation until neighbour or topology sets actually change, evaluated lazily on `next_hop`; replaced `len(seen_tc) > 5000` bulk `.clear()` with per-entry `hold_time_s` expiry (`N=50` reduced from `3.674 s` to `0.349 s`; `N=100` `1.864 s`; `N=200` `10.551 s`).
 - `routing/predictive.py`: replaced per-packet `sorted(...)` schedule lookup with `bisect` over pre-sorted snapshot timestamps.
 - Routing outputs on `scenarios/example.yaml` verified identical before and after sparse metric sampling and `bisect` lookup. See `docs/PHASE2.md`.
+
+## Phase 3 live satellite data pass (2026-12-17)
+
+- `scripts/fetch_tles.py`: switched from `FORMAT=tle` to CelesTrak OMM `FORMAT=csv` with `--group`, a 2-hour temporary cache, `.meta.json` fetch metadata, and immediate failure on HTTP errors without retry loops.
+- `orbit.py`, `engine.py`: added `load_omm_csv` (`sgp4.omm`), keyed satellites by canonical NORAD catalog ID (preserving `SatelliteState.name` as a label), added Alpha-5 and 6-digit NORAD ID parsing (`parse_norad_id`), and resolved flow endpoints by NORAD ID, Alpha-5 ID, or unambiguous label.
+- `config.py`, `metrics.py`, `engine.py`: recorded `fetched_utc` and `element_epoch_utc` in run manifests, added a `> 7` days element-epoch age warning, and defaulted `live: true` / `start_time_utc: "live"` runs to current UTC.
+- `constellation.py`, `tests/test_phase4_constellation.py`: stopped writing generated synthetic TLEs into `data/` (using temporary directories instead). See `docs/PHASE3.md`.

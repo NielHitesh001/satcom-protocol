@@ -264,7 +264,7 @@ def test_link_down_drops_untransmitted_and_queued_data_and_clears_link_state() -
         }
     )
     sim = Simulator(scn)
-    u, v = "STARLINK-1007", "STARLINK-1008"
+    u, v = list(sim.satellites)[:2]
     # 1000 bytes = 8000 bits; at 0.008 Mbps (8000 bps), serialization = 1.0 s; delay = 0.2 s.
     edge = LinkEdge(u=u, v=v, delay_s=0.2, capacity_mbps=0.008, distance_km=59958.4916)
     snap_up_0 = TopologySnapshot(time_s=0.0, edges=[edge], adj={u: {v}, v: {u}})

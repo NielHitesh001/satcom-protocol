@@ -10,10 +10,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-from config import Scenario, load_scenario
+from config import Scenario, TrafficFlow, load_scenario
 from links import TopologySnapshot, build_ground_positions, compute_snapshot
 from metrics import FlowMetrics, RunMetrics
-from orbit import load_tles, propagate_positions
+from orbit import (
+    canonical_norad_id,
+    load_tles,
+    propagate_positions,
+    read_fetch_time_utc,
+    warn_stale_epochs,
+)
 from routing.aodv import AODVProtocol
 from routing.base import Packet, PacketType, RoutingProtocol
 from routing.control_sizes import ControlSizeModel, serialization_s
@@ -74,22 +80,50 @@ class Simulator:
         self.satellites = load_tles(tle_path, max_sats=scenario.max_sats, name_filter=scenario.sat_subset)
         if not self.satellites:
             raise ValueError(f"No usable satellites loaded from {tle_path}")
+        warn_stale_epochs(self.satellites, self.start_utc, max_age_days=7.0)
+        fetched_utc = read_fetch_time_utc(tle_path)
+        epochs_utc = [
+            (
+                state.epoch.replace(tzinfo=timezone.utc)
+                if state.epoch.tzinfo is None
+                else state.epoch.astimezone(timezone.utc)
+            )
+            for state in self.satellites.values()
+        ]
+        element_epoch_utc = min(epochs_utc).isoformat() if epochs_utc else None
+        self.satellite_labels: Dict[str, str] = {
+            sat_id: state.name for sat_id, state in self.satellites.items()
+        }
+        self._label_to_ids: Dict[str, List[str]] = {}
+        for sat_id, state in self.satellites.items():
+            self._label_to_ids.setdefault(state.name, []).append(sat_id)
+
         self.ground_positions = build_ground_positions(scenario.ground_sites)
-        collisions = sorted(set(self.satellites) & set(self.ground_positions))
+        sat_names_and_ids = set(self.satellites) | set(self._label_to_ids)
+        collisions = sorted(sat_names_and_ids & set(self.ground_positions))
         if collisions:
             raise ValueError(
                 f"Ground-site name(s) collide with satellite name(s): {', '.join(collisions)}"
             )
-        known_nodes = set(self.satellites) | set(self.ground_positions)
+        self._resolved_traffic: List[TrafficFlow] = []
         for flow in scenario.traffic:
-            if flow.source not in known_nodes:
+            src_id = self._resolve_endpoint(flow.source, flow.flow_id, "source")
+            dst_id = self._resolve_endpoint(flow.destination, flow.flow_id, "destination")
+            if src_id == dst_id:
                 raise ValueError(
-                    f"Flow {flow.flow_id!r} references unknown source endpoint: {flow.source!r}"
+                    f"Flow {flow.flow_id!r} resolved source and destination to the same node: {src_id!r}"
                 )
-            if flow.destination not in known_nodes:
-                raise ValueError(
-                    f"Flow {flow.flow_id!r} references unknown destination endpoint: {flow.destination!r}"
+            self._resolved_traffic.append(
+                TrafficFlow(
+                    flow_id=flow.flow_id,
+                    source=src_id,
+                    destination=dst_id,
+                    start_s=flow.start_s,
+                    duration_s=flow.duration_s,
+                    rate_pps=flow.rate_pps,
+                    packet_size_bytes=flow.packet_size_bytes,
                 )
+            )
         positions = propagate_positions(
             self.satellites,
             [self.start_utc + timedelta(seconds=t) for t in self.times_s],
@@ -114,13 +148,38 @@ class Simulator:
             tle_snapshot_id=scenario.tle_snapshot_id,
             duration_s=scenario.duration_s,
             control_size_model=self.size_model.as_dict(),
+            fetched_utc=fetched_utc,
+            element_epoch_utc=element_epoch_utc,
         )
-        for flow in scenario.traffic:
+        for flow in self._resolved_traffic:
             self.metrics.flows[flow.flow_id] = FlowMetrics(flow.flow_id, flow.source, flow.destination)
         self._schedule_initial_events()
 
+    def _resolve_endpoint(self, endpoint: str, flow_id: str, role: str) -> str:
+        if endpoint in self.ground_positions or endpoint in self.satellites:
+            return endpoint
+        try:
+            canon = canonical_norad_id(endpoint)
+        except ValueError:
+            canon = None
+        if canon is not None and canon in self.satellites:
+            return canon
+        matches = self._label_to_ids.get(endpoint, [])
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise ValueError(
+                f"Flow {flow_id!r} references ambiguous satellite label {endpoint!r} "
+                f"(matches NORAD IDs {', '.join(matches)})"
+            )
+        raise ValueError(
+            f"Flow {flow_id!r} references unknown {role} endpoint: {endpoint!r}"
+        )
+
     @staticmethod
     def _parse_time(value: str) -> datetime:
+        if value.strip().lower() in {"live", "now"}:
+            return datetime.now(timezone.utc)
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError as exc:
@@ -174,7 +233,7 @@ class Simulator:
     def _schedule_initial_events(self) -> None:
         for snapshot in self.snapshots:
             self._push(snapshot.time_s, "topology", payload=snapshot)
-        for generated in TrafficGenerator(self.scenario.traffic, self.scenario.seed).generate(self.scenario.duration_s):
+        for generated in TrafficGenerator(self._resolved_traffic, self.scenario.seed).generate(self.scenario.duration_s):
             self._packet_flow[generated.packet.pkt_id] = generated.flow_id
             self._push(generated.time_s, "inject", packet=generated.packet, payload=generated.flow_id)
         if isinstance(self.protocol, OLSRProtocol):

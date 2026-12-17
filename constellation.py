@@ -7,6 +7,7 @@ Real TLE loading remains via orbit.load_tles().
 
 from __future__ import annotations
 
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -120,16 +121,17 @@ def load_profile(profile: ConstellationProfile) -> Dict[str, SatelliteState]:
             raise ValueError("tle_file profile requires tle_path")
         return load_tles(profile.tle_path, max_sats=profile.n_sats)
 
-    # synthetic: write temp TLE then load
-    tmp = Path("data") / f"_synthetic_{profile.name}_{profile.n_sats}.tle"
-    write_walker_tle_file(
-        tmp,
-        n_sats=profile.n_sats,
-        n_planes=profile.n_planes,
-        inclination_deg=profile.inclination_deg,
-        altitude_km=profile.altitude_km,
-    )
-    return load_tles(tmp, max_sats=profile.n_sats)
+    # synthetic: write temp TLE in a temporary directory, then load
+    with tempfile.TemporaryDirectory(prefix="satcom_walker_") as tmp_dir:
+        tmp = Path(tmp_dir) / f"synthetic_{profile.name}_{profile.n_sats}.tle"
+        write_walker_tle_file(
+            tmp,
+            n_sats=profile.n_sats,
+            n_planes=profile.n_planes,
+            inclination_deg=profile.inclination_deg,
+            altitude_km=profile.altitude_km,
+        )
+        return load_tles(tmp, max_sats=profile.n_sats)
 
 
 PRESETS: Dict[str, ConstellationProfile] = {
