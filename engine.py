@@ -8,7 +8,7 @@ import random
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from config import Scenario, TrafficFlow, load_scenario
 from links import TopologySnapshot, build_ground_positions, compute_snapshot
@@ -58,8 +58,15 @@ class Event:
 class Simulator:
     """Execute one scenario using a time-ordered, single-threaded event queue."""
 
-    def __init__(self, scenario: Scenario):
+    def __init__(
+        self,
+        scenario: Scenario,
+        on_step: Optional[Callable[["Simulator", int, TopologySnapshot], None]] = None,
+    ):
         self.scenario = scenario
+        self._on_step = on_step
+        self._step_index = 0
+        self.last_delivered_paths: Dict[str, List[str]] = {}
         self._rng = random.Random(scenario.seed)
         self._event_q: List[Event] = []
         self._sequence = 0
@@ -78,13 +85,16 @@ class Simulator:
         self._packet_status: Dict[int, str] = {}
 
         self.times_s = self._snapshot_times()
-        self.start_utc = self._parse_time(scenario.start_time_utc)
         tle_path = self._resolve_tle_path(scenario.tle_path)
-        self.satellites = load_tles(tle_path, max_sats=scenario.max_sats, name_filter=scenario.sat_subset)
+        self.satellites = load_tles(
+            tle_path,
+            max_sats=scenario.max_sats,
+            name_filter=scenario.sat_subset,
+            source=scenario.data_source,
+            sample_evenly=scenario.sample_evenly,
+        )
         if not self.satellites:
             raise ValueError(f"No usable satellites loaded from {tle_path}")
-        warn_stale_epochs(self.satellites, self.start_utc, max_age_days=7.0)
-        fetched_utc = read_fetch_time_utc(tle_path)
         epochs_utc = [
             (
                 state.epoch.replace(tzinfo=timezone.utc)
@@ -93,6 +103,13 @@ class Simulator:
             )
             for state in self.satellites.values()
         ]
+        if scenario.start_time_utc.strip().lower() == "epoch":
+            epochs_sorted = sorted(epochs_utc)
+            self.start_utc = epochs_sorted[len(epochs_sorted) // 2]
+        else:
+            self.start_utc = self._parse_time(scenario.start_time_utc)
+        warn_stale_epochs(self.satellites, self.start_utc, max_age_days=7.0)
+        fetched_utc = read_fetch_time_utc(tle_path)
         element_epoch_utc = min(epochs_utc).isoformat() if epochs_utc else None
         self.satellite_labels: Dict[str, str] = {
             sat_id: state.name for sat_id, state in self.satellites.items()
@@ -130,7 +147,9 @@ class Simulator:
         positions = propagate_positions(
             self.satellites,
             [self.start_utc + timedelta(seconds=t) for t in self.times_s],
+            proper_frame=(scenario.data_source != "synthetic"),
         )
+        self.sat_positions = positions
         self.snapshots = [
             compute_snapshot(
                 t,
@@ -472,6 +491,11 @@ class Simulator:
             flow.latencies_s.append(max(0.0, time_s - packet.creation_time_s))
             flow.hop_counts.append(max(0, len(packet.path) - 1))
             self.metrics.data_bytes_delivered += packet.size_bytes
+            clean_path: List[str] = []
+            for hop in [*packet.path, packet.dst]:
+                if not clean_path or clean_path[-1] != hop:
+                    clean_path.append(hop)
+            self.last_delivered_paths[flow.flow_id] = clean_path
         self._packet_status[packet.pkt_id] = "delivered"
 
     def _handle_inject(self, time_s: float, packet: Packet, flow_id: Optional[str]) -> None:
@@ -568,6 +592,9 @@ class Simulator:
             if self.metrics.events_processed > _MAX_EVENTS:
                 raise RuntimeError(f"Exceeded {_MAX_EVENTS:,} events")
             if event.kind == "topology":
+                if self._on_step is not None and self._current_snapshot is not None:
+                    self._on_step(self, self._step_index, self._current_snapshot)
+                    self._step_index += 1
                 self._apply_topology(event.time, event.payload)
             elif event.kind == "tx_done":
                 self._handle_tx_done(event.payload)
@@ -593,6 +620,9 @@ class Simulator:
             elif event.kind == "end":
                 break
         self._finalize()
+        if self._on_step is not None and self._current_snapshot is not None:
+            self._on_step(self, self._step_index, self._current_snapshot)
+            self._step_index += 1
         return self.metrics
 
 

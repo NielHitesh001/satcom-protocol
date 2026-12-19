@@ -51,6 +51,24 @@ class SatelliteState:
     norad_id: int
     satrec: Satrec
     epoch: datetime
+    source: str = "synthetic"
+    object_id: str = ""
+
+
+def element_age_hours(epoch: datetime, reference_utc: datetime) -> float:
+    """Return age of an orbital element epoch in hours relative to reference_utc."""
+    ep = epoch.replace(tzinfo=timezone.utc) if epoch.tzinfo is None else epoch.astimezone(timezone.utc)
+    ref = (
+        reference_utc.replace(tzinfo=timezone.utc)
+        if reference_utc.tzinfo is None
+        else reference_utc.astimezone(timezone.utc)
+    )
+    return max(0.0, (ref - ep).total_seconds() / 3600.0)
+
+
+def element_freshness(age_hours: float, stale_threshold_hours: float = 72.0) -> str:
+    """Classify element freshness ('fresh' or 'stale') against stale_threshold_hours."""
+    return "stale" if age_hours > stale_threshold_hours else "fresh"
 
 
 def parse_norad_id(raw: str | int) -> int:
@@ -113,13 +131,155 @@ def _looks_like_omm_csv(path: Path) -> bool:
     return False
 
 
+def _looks_like_omm_json(path: Path) -> bool:
+    if path.suffix.lower() == ".json":
+        return True
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                return stripped.startswith("[")
+    except OSError:
+        return False
+    return False
+
+
+def _read_source_metadata(tle_path: Path) -> Optional[str]:
+    meta_path = tle_path.with_name(tle_path.name + ".meta.json")
+    if not meta_path.exists():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        raw = meta.get("source")
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().lower()
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    return None
+
+
+def _normalize_omm_json_row(row: Mapping[str, object]) -> Optional[Tuple[str, SatelliteState]]:
+    raw_id = row.get("NORAD_CAT_ID")
+    raw_epoch = row.get("EPOCH")
+    if raw_id is None or not raw_epoch:
+        return None
+    try:
+        norad = parse_norad_id(raw_id)  # type: ignore[arg-type]
+    except ValueError:
+        return None
+    key = str(norad)
+    label = str(row.get("OBJECT_NAME") or f"SAT-{key}").strip() or f"SAT-{key}"
+    object_id = str(row.get("OBJECT_ID") or "0000-000A").strip() or "0000-000A"
+
+    try:
+        dt = datetime.fromisoformat(str(raw_epoch).strip().replace("Z", "+00:00"))
+        epoch_utc = (
+            dt.replace(tzinfo=timezone.utc)
+            if dt.tzinfo is None
+            else dt.astimezone(timezone.utc)
+        )
+        omm_row: Dict[str, str] = {
+            "OBJECT_NAME": label,
+            "OBJECT_ID": object_id,
+            "EPOCH": epoch_utc.replace(tzinfo=None).strftime("%Y-%m-%dT%H:%M:%S.%f"),
+            "MEAN_MOTION": str(row["MEAN_MOTION"]),
+            "ECCENTRICITY": str(row["ECCENTRICITY"]),
+            "INCLINATION": str(row["INCLINATION"]),
+            "RA_OF_ASC_NODE": str(row["RA_OF_ASC_NODE"]),
+            "ARG_OF_PERICENTER": str(row["ARG_OF_PERICENTER"]),
+            "MEAN_ANOMALY": str(row["MEAN_ANOMALY"]),
+            "EPHEMERIS_TYPE": str(row.get("EPHEMERIS_TYPE") if row.get("EPHEMERIS_TYPE") is not None else 0),
+            "CLASSIFICATION_TYPE": str(row.get("CLASSIFICATION_TYPE") or "U"),
+            # sgp4.omm.initialize calls int(NORAD_CAT_ID) and sgp4init rejects > 339999.
+            "NORAD_CAT_ID": str(norad) if norad <= 339_999 else "0",
+            "ELEMENT_SET_NO": str(row.get("ELEMENT_SET_NO") if row.get("ELEMENT_SET_NO") is not None else 999),
+            "REV_AT_EPOCH": str(row.get("REV_AT_EPOCH") if row.get("REV_AT_EPOCH") is not None else 0),
+            "BSTAR": str(row.get("BSTAR") if row.get("BSTAR") is not None else 0.0),
+            "MEAN_MOTION_DOT": str(row.get("MEAN_MOTION_DOT") if row.get("MEAN_MOTION_DOT") is not None else 0.0),
+            "MEAN_MOTION_DDOT": str(row.get("MEAN_MOTION_DDOT") if row.get("MEAN_MOTION_DDOT") is not None else 0.0),
+        }
+        sat = Satrec()
+        omm_initialize(sat, omm_row)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    return key, SatelliteState(
+        name=label,
+        norad_id=norad,
+        satrec=sat,
+        epoch=epoch_utc,
+        source="synthetic",
+        object_id=object_id,
+    )
+
+
+def load_omm_json(
+    json_path: str | Path,
+    max_sats: Optional[int] = None,
+    name_filter: Optional[List[str]] = None,
+    *,
+    source: Optional[str] = None,
+    sample_evenly: bool = False,
+) -> Dict[str, SatelliteState]:
+    """Load an OMM JSON file (e.g. CelesTrak FORMAT=json or Space-Track GP JSON)."""
+    path = Path(json_path)
+    resolved_source = (source or _read_source_metadata(path) or "celestrak").strip().lower()
+    filter_ids, filter_labels = _build_name_filter(name_filter)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, list):
+        raise ValueError(f"Expected JSON array of OMM records in {path}")
+
+    candidates: List[Mapping[str, object]] = []
+    for row in payload:
+        if not isinstance(row, dict) or row.get("NORAD_CAT_ID") is None:
+            continue
+        if name_filter:
+            try:
+                key = canonical_norad_id(row["NORAD_CAT_ID"])
+            except ValueError:
+                continue
+            label = str(row.get("OBJECT_NAME") or f"SAT-{key}").strip() or f"SAT-{key}"
+            if key not in filter_ids and label not in filter_labels:
+                continue
+        candidates.append(row)
+
+    if (
+        sample_evenly
+        and max_sats is not None
+        and not name_filter
+        and len(candidates) > max_sats
+    ):
+        indices = np.unique(np.linspace(0, len(candidates) - 1, max_sats, dtype=int))
+        chosen = [candidates[int(idx)] for idx in indices]
+    else:
+        chosen = candidates
+
+    sats: Dict[str, SatelliteState] = {}
+    for row in chosen:
+        parsed = _normalize_omm_json_row(row)
+        if parsed is None:
+            continue
+        key, state = parsed
+        state.source = resolved_source
+        sats[key] = state
+        if max_sats is not None and len(sats) >= max_sats:
+            break
+
+    return sats
+
+
 def load_omm_csv(
     csv_path: str | Path,
     max_sats: Optional[int] = None,
     name_filter: Optional[List[str]] = None,
+    *,
+    source: Optional[str] = None,
 ) -> Dict[str, SatelliteState]:
     """Load an OMM CSV file (e.g. CelesTrak FORMAT=csv) keyed by canonical NORAD ID."""
     path = Path(csv_path)
+    resolved_source = (source or _read_source_metadata(path) or "celestrak").strip().lower()
     filter_ids, filter_labels = _build_name_filter(name_filter)
     sats: Dict[str, SatelliteState] = {}
 
@@ -160,6 +320,8 @@ def load_omm_csv(
                 norad_id=norad,
                 satrec=sat,
                 epoch=epoch_utc,
+                source=resolved_source,
+                object_id=str(row.get("OBJECT_ID") or "").strip(),
             )
             if max_sats is not None and len(sats) >= max_sats:
                 break
@@ -171,16 +333,28 @@ def load_tles(
     tle_path: str | Path,
     max_sats: Optional[int] = None,
     name_filter: Optional[List[str]] = None,
+    *,
+    source: Optional[str] = None,
+    sample_evenly: bool = False,
 ) -> Dict[str, SatelliteState]:
     """
-    Parse a TLE or OMM CSV file and return a dict of SatelliteState keyed by NORAD ID.
+    Parse a TLE, OMM CSV, or OMM JSON file and return SatelliteState keyed by NORAD ID.
 
-    Supports 3-line (name + L1 + L2) TLEs, pure 2-line TLEs, and OMM CSV files.
+    Supports 3-line (name + L1 + L2) TLEs, pure 2-line TLEs, OMM CSV, and OMM JSON files.
     """
     path = Path(tle_path)
+    if _looks_like_omm_json(path):
+        return load_omm_json(
+            path,
+            max_sats=max_sats,
+            name_filter=name_filter,
+            source=source,
+            sample_evenly=sample_evenly,
+        )
     if _looks_like_omm_csv(path):
-        return load_omm_csv(path, max_sats=max_sats, name_filter=name_filter)
+        return load_omm_csv(path, max_sats=max_sats, name_filter=name_filter, source=source)
 
+    resolved_source = (source or _read_source_metadata(path) or "synthetic").strip().lower()
     lines = [
         ln.rstrip()
         for ln in path.read_text(encoding="utf-8").splitlines()
@@ -223,7 +397,13 @@ def load_tles(
             continue
 
         epoch = sat_epoch_datetime(sat)
-        sats[key] = SatelliteState(name=name, norad_id=norad, satrec=sat, epoch=epoch)
+        sats[key] = SatelliteState(
+            name=name,
+            norad_id=norad,
+            satrec=sat,
+            epoch=epoch,
+            source=resolved_source,
+        )
 
         if max_sats is not None and len(sats) >= max_sats:
             break
@@ -363,30 +543,85 @@ def _jd_fr_array(times_utc: List[datetime]) -> Tuple[np.ndarray, np.ndarray, np.
     return jd_arr, fr_arr, theta
 
 
+def _teme_to_itrs_matrices(times_utc: List[datetime], jd_arr: np.ndarray, fr_arr: np.ndarray) -> np.ndarray:
+    """
+    Compute Vallado (2006) / IAU TEME -> ITRS rotation matrices for each UTC time.
+
+    Uses Astropy + ERFA (gmst82 + polar motion pom00 + c2tcio) offline without
+    network IERS downloads. Falls back to ERFA GMST82 Z-rotation if Astropy is
+    not installed.
+    """
+    n = len(times_utc)
+    try:
+        import erfa  # type: ignore[import-untyped]
+        from astropy.coordinates.builtin_frames.utils import get_jd12, get_polar_motion  # type: ignore[import-untyped]
+        from astropy.time import Time  # type: ignore[import-untyped]
+        from astropy.utils import iers  # type: ignore[import-untyped]
+
+        iso_times = [
+            (
+                t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
+            ).replace(tzinfo=None).isoformat()
+            for t in times_utc
+        ]
+        with warnings.catch_warnings(), iers.conf.set_temp("auto_download", False), iers.conf.set_temp("auto_max_age", None):
+            warnings.simplefilter("ignore")
+            ts = Time(iso_times, scale="utc")
+            gst = erfa.gmst82(*get_jd12(ts, "ut1"))
+            xp, yp = get_polar_motion(ts)
+            pmmat = erfa.pom00(xp, yp, 0.0)
+            rmat = np.asarray(
+                erfa.c2tcio(np.broadcast_to(np.eye(3), (n, 3, 3)), gst, pmmat),
+                dtype=np.float64,
+            )
+            return rmat
+    except Exception:
+        # Fallback: standard GMST Z-rotation (matches Vallado eq. 3-90 without polar motion)
+        T = ((jd_arr - 2451545.0) + fr_arr) / 36525.0
+        gmst_sec = (
+            67310.54841
+            + (876600.0 * 3600.0 + 8640184.812866) * T
+            + 0.093104 * T * T
+            - 6.2e-6 * T * T * T
+        )
+        theta = np.radians((gmst_sec / 240.0) % 360.0)
+        c = np.cos(theta)
+        s = np.sin(theta)
+        rmat = np.zeros((n, 3, 3), dtype=np.float64)
+        rmat[:, 0, 0] = c
+        rmat[:, 0, 1] = s
+        rmat[:, 1, 0] = -s
+        rmat[:, 1, 1] = c
+        rmat[:, 2, 2] = 1.0
+        return rmat
+
+
 def propagate_positions(
     sats: Dict[str, SatelliteState],
     times_utc: List[datetime],
+    *,
+    proper_frame: bool = False,
 ) -> Dict[str, np.ndarray]:
     """
     Propagate every satellite to the requested UTC times.
 
     Returns
     -------
-    dict name -> (N, 3) array of ECEF positions in kilometres
+    dict norad_id -> (N, 3) array of ECEF/ITRS positions in kilometres
 
     Notes
     -----
-    SGP4 yields TEME; we convert to ECEF via GMST rotation so that
-    ground-site geometry (elevation, LOS) is consistent.
-
-    Julian dates and GMST angles are computed once for the time grid
-    (vectorized), then applied per satellite.
+    - When `proper_frame=False` (synthetic default), uses the existing
+      first-order GMST rotation about Z to preserve baseline reproducibility.
+    - When `proper_frame=True` (real GP mode), applies the Vallado (2006) /
+      IAU TEME -> ITRS transformation (ERFA gmst82 + polar motion).
     """
     n = len(times_utc)
     if n == 0:
         return {name: np.zeros((0, 3)) for name in sats}
 
     jd_arr, fr_arr, theta = _jd_fr_array(times_utc)
+    rmat = _teme_to_itrs_matrices(times_utc, jd_arr, fr_arr) if proper_frame else None
     cos_t = np.cos(theta)
     sin_t = np.sin(theta)
 
@@ -398,10 +633,16 @@ def propagate_positions(
             if e != 0:
                 continue
             x_t, y_t, z_t = float(r[0]), float(r[1]), float(r[2])
-            # TEME → ECEF: rotation about Z by GMST
-            pos[i, 0] = cos_t[i] * x_t + sin_t[i] * y_t
-            pos[i, 1] = -sin_t[i] * x_t + cos_t[i] * y_t
-            pos[i, 2] = z_t
+            if rmat is not None:
+                m = rmat[i]
+                pos[i, 0] = m[0, 0] * x_t + m[0, 1] * y_t + m[0, 2] * z_t
+                pos[i, 1] = m[1, 0] * x_t + m[1, 1] * y_t + m[1, 2] * z_t
+                pos[i, 2] = m[2, 0] * x_t + m[2, 1] * y_t + m[2, 2] * z_t
+            else:
+                # Synthetic mode: first-order TEME -> ECEF rotation about Z by GMST
+                pos[i, 0] = cos_t[i] * x_t + sin_t[i] * y_t
+                pos[i, 1] = -sin_t[i] * x_t + cos_t[i] * y_t
+                pos[i, 2] = z_t
         result[name] = pos
     return result
 

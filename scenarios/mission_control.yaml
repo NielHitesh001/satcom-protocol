@@ -1,0 +1,72 @@
+# Mission Control LEO UT-to-GS scenario on a synthetic 150-satellite Walker mesh.
+# Synthetic TLEs only — suitable for controlled protocol visualization,
+# not for claiming operational Starlink constellation fidelity.
+name: mission_control_ut_gs
+start_time_utc: "2026-01-01T00:00:00Z"
+duration_s: 120
+time_step_s: 5
+tle_path: data/starlink_sample.tle
+tle_snapshot_id: synthetic-walker-150
+max_sats: 150
+protocol: predictive
+seed: 42
+
+constellation:
+  type: walker
+  n_sats: 150
+  n_planes: 10
+  altitude_km: 550
+  inclination_deg: 53.0
+
+ground_sites:
+  - name: UT-PUNE
+    lat_deg: 16.80
+    lon_deg: 75.70
+    alt_m: 560
+  - name: UT-BLR
+    lat_deg: 12.97
+    lon_deg: 77.59
+    alt_m: 900
+  - name: GS-DEL
+    lat_deg: 28.61
+    lon_deg: 77.21
+    alt_m: 220
+  - name: UT-LON
+    lat_deg: 51.51
+    lon_deg: -0.13
+    alt_m: 35
+  - name: GS-NYC
+    lat_deg: 40.71
+    lon_deg: -74.01
+    alt_m: 10
+
+link:
+  max_range_km: 4200.0
+  min_elevation_deg: 12.0
+  capacity_mbps: 100.0
+  loss_prob: 0.0
+  queue_limit: 64
+  max_isl_degree: 4
+
+traffic:
+  - flow_id: f1
+    source: UT-PUNE
+    destination: GS-DEL
+    start_s: 2
+    duration_s: 114
+    rate_pps: 0.5
+    packet_size_bytes: 512
+  - flow_id: f2
+    source: UT-LON
+    destination: GS-NYC
+    start_s: 4
+    duration_s: 112
+    rate_pps: 0.5
+    packet_size_bytes: 512
+  - flow_id: f3
+    source: UT-BLR
+    destination: GS-DEL
+    start_s: 6
+    duration_s: 110
+    rate_pps: 0.4
+    packet_size_bytes: 512

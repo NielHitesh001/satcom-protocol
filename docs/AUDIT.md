@@ -235,3 +235,28 @@ TLE → Satrec → sgp4(jd,fr) TEME → teme_to_ecef(GMST) → ECEF km
 - `config.py`, `links.py`, `engine.py`: added opt-in `isl_capacity_mbps`, `ground_capacity_mbps`, `isl_loss_prob`, and `ground_loss_prob` overrides on `LinkParams` and per-edge propagation in `TopologySnapshot` / `Simulator._send`.
 - `config.py`, `engine.py`: added opt-in `max_transmitters_per_node` (default `None`) limiting concurrent outgoing transmissions per node while pipelining back-to-back packets on the same directed link and releasing torn-down DATA reservations.
 - `routing/oracle.py`, `routing/predictive.py`, `engine.py`, `docs/*`: renamed `predictive` behaviour in docs to **"instantaneous shortest path, zero control cost"** (alias `instantaneous_shortest_path`) and added a separate `OracleProtocol` (`oracle` / `predictive_oracle`) that plans earliest-arrival paths across future snapshots (accounting for serialization, propagation, and teardown deadlines). See `docs/PHASE4.md`.
+
+## Mission Control GUI integration (2026-12-18)
+
+- `engine.py`: added an opt-in `on_step` callback (`Simulator(scenario, on_step=...)`), retained propagated `sat_positions`, and tracked `last_delivered_paths` per flow without changing event order or metrics (`Simulator(..., on_step=...).run().summary_dict() == Simulator(...).run().summary_dict()`).
+- `scenarios/mission_control.yaml`: added a 150-sat synthetic Walker UT-to-GS scenario (without modifying `scenarios/example.yaml` or `scenarios/walker_compare.yaml`).
+- `server/`: added FastAPI REST + WebSocket streaming backend (`server/main.py`, `server/runner.py`, `server/serializer.py`) with non-mutating protocol route reconstruction and WGS-84 geodetic conversion (`orbit.ecef_to_geodetic`).
+- `web/`: added Next.js App Router + TypeScript + Tailwind + shadcn/ui Mission Control GUI, extended `web/components/ui/cobe-globe-satellites.tsx` (single WebGL init, `getFrameData` 60fps ref updates, UT/GS icons, active flow arcs + top-N ISL cap, focus lerp, tap selection, dark palette), `/demo` route, and offline mock mode.
+
+## Real satellite orbital data & Mission Control fixes (2026-12-19)
+
+- **Same-origin proxy & globe canvas fixes (`web/next.config.ts`, `web/lib/api.ts`, `web/hooks/use-simulation-stream.ts`, `web/components/ui/cobe-globe-satellites.tsx`):**
+  - Added Next.js `/api/:path*` rewrite proxy (`BACKEND_URL`, defaulting server-side to `http://127.0.0.1:8000`) and switched browser API calls to relative `/api/...` paths; added `GET /api/run/{run_id}/frames` polling alongside optional direct `ws://` streaming.
+  - Fixed globe container sizing (`w-full aspect-square min-h-[300px]` + `absolute inset-0` host), moved WebGL probing to a throwaway offscreen canvas so `createGlobe` receives an untouched context with `preserveDrawingBuffer: true`, increased dark-palette Earth/rim contrast, oriented initial `phi` toward Europe + India (`~35°E`), and added an interactive 2D Canvas orthographic globe fallback.
+- **Backend GP JSON ingestion, caching & backoff (`gp_sources.py`, `.gitignore`):**
+  - Primary source: CelesTrak GP JSON (`FORMAT=json`) with descriptive `User-Agent`, configurable `SAT_GROUP` (default `starlink`), 2-hour disk cache under `outputs/gp_cache/` (gitignored; never writes to `data/`), and startup warm-load via `warm_cache_on_startup()`.
+  - Fallback source: Space-Track.org GP class authenticated via cookie session using `SPACETRACK_USER` and `SPACETRACK_PASS` env vars only, with 1-hour per-class (`gp`) rate limiting.
+  - Exponential backoff and persisted cooldown on HTTP `403`, `429`, and `5xx`; structured logs recording `source`, `group`, `count`, and `http_status`.
+- **OMM JSON loading & real-mode frame transform (`orbit.py`, `config.py`, `engine.py`):**
+  - Added `load_omm_json()` supporting > `99999` NORAD catalog IDs and optional even sampling (`sample_evenly=True`), plus `element_age_hours()` / `element_freshness()` (`stale` when > `72` h).
+  - Kept `data_source="synthetic"` and first-order GMST `teme_to_ecef` unchanged as the default. Real mode (`proper_frame=True`) applies Vallado (2006) / IAU TEME → ITRS via `erfa.gmst82` + polar motion (`astropy`/`erfa` offline with `auto_download=False`; ERFA GMST82 fallback if Astropy unavailable).
+  - Added selectable scenario start time mode (`start_time_utc: "epoch" | "now"`).
+- **Mission Control API & UI (`server/`, `web/`):**
+  - Added `GET /api/elements` preview (reusing the exact same SGP4 propagator and WGS-84 output as simulation frames), satellite provenance/freshness fields (`NORAD_CAT_ID`, `OBJECT_NAME`, `EPOCH`, `source`, `age_hours`, `freshness`, `is_stale`), and structured `GPFetchError` HTTP details without silent fallback.
+  - Added Data source selector (`Synthetic | Real (CelesTrak) | Real (Space-Track)`), Satellite group input/presets, Start time selector (`Data epoch | Now (UTC)`), source/group/age badge with amber `>72h` warning, explicit error banner with manual `Fall back to Synthetic`, loading-state disabled Run button, and selected-satellite metadata strip.
+- **Validation:** `tests/test_real_satellite_data.py` + `tests/fixtures/celestrak_omm_sample.json` (offline JSON parsing, >99999 IDs, 2h/1h cache, Space-Track cookie auth mocked, exponential backoff on 403/429/503, live ISS `25544` altitude & motion, FastAPI real-mode & error handling). Note: live Space-Track login was not verified because `SPACETRACK_USER`/`SPACETRACK_PASS` are unset in this environment.

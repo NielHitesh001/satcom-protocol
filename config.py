@@ -96,6 +96,10 @@ class Scenario:
     control_sizes: Optional[Dict[str, Any]] = None
     # Live mode defaults start_time_utc to current UTC when omitted or set to "live"/"now".
     live: bool = False
+    # Orbital data source: "synthetic" (default) | "celestrak" | "spacetrack"
+    data_source: str = "synthetic"
+    # Evenly sample satellites across a large catalog when max_sats < catalog size
+    sample_evenly: bool = False
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "Scenario":
@@ -105,10 +109,14 @@ class Scenario:
         flows = [TrafficFlow(**f) for f in d.get("traffic", [])]
         link = LinkParams(**d.get("link", {}))
         live = bool(d.get("live", False))
+        data_source = str(d.get("data_source", "synthetic")).strip().lower()
+        sample_evenly = bool(d.get("sample_evenly", False))
         raw_start = d.get("start_time_utc")
         if isinstance(raw_start, str) and raw_start.strip().lower() in {"live", "now"}:
             live = True
             start_time_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        elif isinstance(raw_start, str) and raw_start.strip().lower() == "epoch":
+            start_time_utc = "epoch"
         elif live and (raw_start is None or (isinstance(raw_start, str) and not raw_start.strip())):
             start_time_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         else:
@@ -129,6 +137,8 @@ class Scenario:
             max_sats=d.get("max_sats", 50),
             control_sizes=d.get("control_sizes"),
             live=live,
+            data_source=data_source,
+            sample_evenly=sample_evenly,
         )
         scenario.validate()
         return scenario
@@ -144,6 +154,8 @@ class Scenario:
             self.start_time_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         if not self.start_time_utc.strip():
             raise ValueError("start_time_utc must be non-empty")
+        if self.data_source not in {"synthetic", "celestrak", "spacetrack"}:
+            raise ValueError(f"Unsupported data_source: {self.data_source!r}")
         if not self.tle_path.strip():
             raise ValueError("tle_path must be non-empty")
         if not math.isfinite(self.duration_s) or self.duration_s < 0:
