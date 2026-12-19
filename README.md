@@ -1,8 +1,8 @@
-# Satellite Ad Hoc Network Simulator
+# SATCOM Protocol Simulator
 
-Research-oriented discrete-event simulator for **ad hoc routing over a LEO mesh**, driven by TLE/SGP4 orbital data (Starlink-class model).
+Discrete-event simulator and dual interactive consoles for **ad hoc multi-hop routing over LEO satellite constellations**, driven by SGP4 orbital propagation over TLE and OMM (CSV / JSON) ephemerides.
 
-**Not flight software.** Protocols are simplified relative to RFCs and are labeled as such in results.
+**Research & educational simulator — not flight software.** Routing protocols are simplified relative to full RFCs (`RFC 3561`, `RFC 3626`), link contention omits full RF/MAC framing, and results report those simplifications explicitly.
 
 ---
 
@@ -10,64 +10,83 @@ Research-oriented discrete-event simulator for **ad hoc routing over a LEO mesh*
 
 ```bash
 pip install -r requirements.txt
-PYTHONPATH=. pytest tests/ -q
+pytest tests -q
 PYTHONPATH=. python run_example.py
 ```
 
-### Real-Time Mission Control GUI (`server/` + `web/`)
-
-Interactive 3D mission control dashboard with a WebGL globe (`cobe`), live UT → Satellite → GS multi-hop paths, protocol comparison, and CSV/manifest export.
-
-**1. Start the FastAPI backend** (from repo root, binding `0.0.0.0` so LAN clients can connect):
-```bash
-pip install -r server/requirements.txt
-PYTHONPATH=. uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload
-```
-
-**2. Start the Next.js frontend** (in `web/`, binding `0.0.0.0`):
-```bash
-cd web
-npm install
-npm run dev
-```
-Open `http://localhost:3000` (or `http://<your-lan-ip>:3000`) for Mission Control, or `/demo` for the standalone `GlobeSatellites` demo.
-
-**Frontend structure & setup notes:**
-- `web/` uses **Next.js App Router**, **TypeScript**, **Tailwind CSS v4**, and **shadcn/ui** (`web/components.json`, styles in `web/app/globals.css`, UI primitives in `web/components/ui/`).
-- Keeping components inside `web/components/ui/` is required so the `shadcn` CLI (`npx shadcn@latest add ...`) and the `@/components/ui/...` TypeScript path alias resolve consistently across the app.
-- Environment variables:
-  - `BACKEND_URL` (Next.js server-side proxy target for `/api/:path*`; defaults to `http://127.0.0.1:8000` so browser requests remain same-origin with no hardcoded `:8000` URL)
-  - `NEXT_PUBLIC_API_BASE` / `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` (optional overrides to talk directly to an external backend instead of the Next.js proxy)
-  - `SAT_GROUP` (default backend GP satellite group for real mode, defaults to `starlink`)
-  - `SATCOM_GP_CACHE_DIR` (optional disk cache directory; defaults to `outputs/gp_cache/`)
-  - `SPACETRACK_USER` / `SPACETRACK_PASS` (optional credentials for Space-Track.org GP cookie-session fallback; never committed or hardcoded)
-  - `CORS_ORIGINS` (backend comma-separated origins; local loopback and private LAN HTTP origins `10.x`, `192.168.x`, `172.16-31.x`, `*.local` are permitted automatically)
-- Real-data mode (`Data source: Real (CelesTrak) | Real (Space-Track)`): fetches GP OMM JSON backend-only (2h CelesTrak cache, 1h/class Space-Track cache, exponential backoff on 403/429/5xx), propagates with SGP4 + Vallado/IAU TEME→ITRS→WGS-84, keeps configured ground terminals, and defaults `Synthetic` mode unchanged.
-- If the backend is offline, Mission Control displays a banner with a one-click **Offline Mock Mode** so the UI remains usable without a running Python server.
-- **Known GUI limitations:** Synthetic mode retains first-order GMST TEME→ECEF approximation to preserve baseline reproducibility (real mode uses Vallado/IAU TEME→ITRS via offline ERFA/Astropy); satellite motion on the globe is linearly interpolated between discrete `time_step_s` topology snapshots; browsers without WebGL fall back automatically to an interactive 2D Canvas orthographic globe; and browsers without CSS Anchor Positioning render colored `cobe` WebGL markers without CSS-anchored terminal labels.
+Run a scenario from Python:
 
 ```python
 from engine import run_scenario
-m = run_scenario("scenarios/example.yaml", output_dir="outputs")
-print(m.summary_dict())
+
+metrics = run_scenario("scenarios/example.yaml", output_dir="outputs")
+print(metrics.summary_dict())
 ```
 
-Multi-seed experiment:
+Multi-seed comparison matrix with stochastic arrivals, workload fingerprinting, and confidence intervals:
 
 ```bash
 PYTHONPATH=. python -m experiments.runner \
   --scenario scenarios/example.yaml \
-  --protocols predictive,practical_predictive,aodv,olsr \
+  --protocols oracle,predictive,practical_predictive,aodv,olsr \
   --seeds 42,43,44 \
   --out outputs/exp1
 ```
 
-Scale sweep:
+Large-constellation scale profiling (`100`–`500+` satellites) and spatial-index benchmarks:
 
 ```bash
-PYTHONPATH=. python scripts/scale_experiment.py --sizes 10,15,20,30
+PYTHONPATH=. python -m experiments.scale_profile --sizes 50,100,200
 PYTHONPATH=. python scripts/bench_topology.py
 ```
+
+---
+
+## Interactive GUIs
+
+### 1. Mission Control (`server/` FastAPI + `web/` Next.js App Router)
+
+Real-time WebGL globe (`cobe` with automated 2D orthographic Canvas fallback), UT → Satellite → GS multi-hop inspection, protocol telemetry, timeline scrubbing, CSV/manifest export, and **live GP OMM JSON satellite mode** (CelesTrak + Space-Track fallback):
+
+```bash
+# Terminal 1 — FastAPI backend
+pip install -r server/requirements.txt
+PYTHONPATH=. uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload
+
+# Terminal 2 — Next.js frontend
+cd web
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000` (or `/demo` for the standalone globe demo).
+
+- **Same-origin API proxy (`web/next.config.ts`)**: Browser API calls use relative `/api/...` paths rewritten server-side to `BACKEND_URL` (default `http://127.0.0.1:8000`).
+- **Real Satellite GP Data Mode (`gp_sources.py`)**:
+  - Primary: CelesTrak OMM JSON (`FORMAT=json`, configurable `SAT_GROUP`, default `starlink`, 2-hour disk cache in `outputs/gp_cache/`).
+  - Fallback: Space-Track.org `gp` class via cookie authentication (`SPACETRACK_USER`, `SPACETRACK_PASS` env vars only; 1-hour per-class cache).
+  - Exponential backoff on `403`, `429`, and `5xx`; explicit error banners with no silent synthetic fallback.
+  - Selectable simulation epoch (`start_time_utc: "epoch" | "now"`), catalog IDs `> 99999`, and `72h` element-age warnings.
+- **Offline Mock Mode**: Available automatically when the Python backend is not running.
+
+### 2. Streamlit Research Console (`gui/`)
+
+Scenario YAML round-tripping, multi-protocol same-seed comparison, Plotly 3D Earth globe (`Starlink`, `oneweb`, `iridium-NEXT`, `planet`, `gps-ops`, `stations`, `active` live catalog browser with snapshot freezing), and manifest-backed Run History:
+
+```bash
+pip install -r requirements.txt
+streamlit run gui/app.py
+```
+
+---
+
+## Live Ephemeris & Coordinate Frames (`orbit.py`, `scripts/fetch_tles.py`, `gp_sources.py`)
+
+- **Formats supported**: 3-line / 2-line TLEs (`.tle`), OMM CSV (`scripts/fetch_tles.py` -> `orbit.load_omm_csv`), and OMM JSON (`gp_sources.py` / `satcom/catalog.py` -> `orbit.load_omm_json`), keyed by canonical NORAD catalog ID (including `> 99999` temporary/Alpha-5 IDs).
+- **Sourced offline sample**: [data/starlink_sample.tle](data/starlink_sample.tle) (14 CelesTrak Starlink objects, epoch `2026-11-09`; see [data/STARLINK_SAMPLE_PROVENANCE.md](data/STARLINK_SAMPLE_PROVENANCE.md)).
+- **TEME → ECEF / ITRS transformation**:
+  - `orbit.teme_to_ecef` rotates SGP4 TEME coordinates through Greenwich Mean Sidereal Time (`gmst_rad`) into Earth-fixed coordinates (not raw TEME). Vectorized time-grid evaluation is used for fast multi-satellite propagation.
+  - In Mission Control real-data mode (`proper_frame=True`), `orbit._teme_to_itrs_matrices` applies the higher-fidelity Vallado (2006) / IAU TEME → ITRS transformation via ERFA/Astropy (offline, `auto_download=False`, with an ERFA GMST82 fallback).
 
 ---
 
@@ -75,135 +94,54 @@ PYTHONPATH=. python scripts/bench_topology.py
 
 | Module | Role |
 |--------|------|
-| `engine.py` | Chronological `heapq` event queue (topology / tick / inject / arrival) |
-| `orbit.py` | TLE load, SGP4, TEME→ECEF (GMST), vectorized time-grid GMST |
-| `links.py` | LOS, elevation, range; **3-D spatial hash** for sat–sat pairs |
-| `routing/` | AODV, OLSR, practical predictive, instantaneous shortest path (`predictive`), future-snapshot oracle (`oracle`) |
-| `metrics.py` | Delivery, loss, residual, p50/p95/p99 latency (null if undefined) |
-| `experiments/` | Multi-seed protocol comparison runner |
-| `docs/` | AUDIT, ENGINE, PHASE2–PHASE7 |
-
-**Event priority (same timestamp):** topology and `tx_done` (queue release), then tick → inject → arrival → end. Same kind breaks ties by insertion order.
-
-**Packet fates:** `sent = delivered + dropped + residual`  
-Residual = in-flight or still buffered at termination (not counted as a network drop).
-
-**Delays:** `prop = distance/c`, `serialization = bits/capacity`; per-directed-link busy time + queue limit; optional Bernoulli `loss_prob`.
+| `engine.py` | Chronological `heapq` event engine (`topology`, `tx_done`, `tick`, `aodv_retry`, `inject`, `arrival`, `end`), strict `sent == delivered + dropped + residual` accounting |
+| `orbit.py` | SGP4 propagation, TLE / OMM CSV / OMM JSON loaders, GMST & ITRS transforms, WGS-84 geodetic conversions |
+| `links.py` | Line-of-sight, ground elevation mask, ISL degree caps, per-link capacity/loss overrides, 3-D spatial hash (`edge_index` lookup) |
+| `traffic.py` | Deterministic & Poisson (`arrival_model: "poisson"`) workloads + SHA-256 workload fingerprinting for fair multi-protocol comparison |
+| `routing/` | `oracle`, `predictive`, `practical_predictive`, `aodv`, `olsr`, and `control_sizes.py` |
+| `metrics.py` | Delivery/drop/residual ratios, p50/p95/p99 latency & mean + 95% CIs (`None` when empty, never `0.0`), hop/goodput/control accounting |
+| `gp_sources.py` | CelesTrak GP JSON & Space-Track cookie-session client with disk TTL caches and exponential backoff |
+| `server/` & `web/` | FastAPI + WebSocket simulation runner & Next.js/Tailwind/WebGL Mission Control dashboard |
+| `gui/` & `satcom/` | Streamlit workspace and live OMM catalog viewer |
 
 ---
 
-## Routing protocols
+## Routing Protocols
 
-| Protocol | Role |
-|----------|------|
-| `oracle` / `predictive_oracle` | Future-snapshot minimum-delivery-time oracle — **benchmark only**, not deployable |
-| `predictive` / `instantaneous_shortest_path` | Instantaneous shortest path, zero control cost (per-snapshot min-hop alias retained for compatibility) — **benchmark only**, not deployable |
-| `practical_predictive` | Live graph + range-rate residual lifetime weighting |
-| `aodv` | On-demand RREQ/RREP, intermediate RREP, RERR, DATA buffer |
-| `olsr` | HELLO/TC, greedy MPR, topology hold-time expiry |
-
-None claim full RFC 3561 / 3626 fidelity.
+| Protocol | Type | Key Behaviour |
+|----------|------|---------------|
+| `oracle` (`predictive_oracle`) | Future-informed benchmark | Earliest-arrival path planning over future topology snapshots (propagation + serialization + link teardown deadlines); **benchmark only** |
+| `predictive` (`instantaneous_shortest_path`) | Idealized zero-cost baseline | Instantaneous shortest path on current snapshot, zero control overhead; **benchmark only** |
+| `practical_predictive` | Practical deployable | Current topology + range-rate link residual-lifetime weighting; periodic recomputation control cost |
+| `aodv` | Practical reactive | On-demand RREQ/RREP, intermediate RREP, sequence-numbered routes, precursor tracking, RERR, bounded DATA buffer |
+| `olsr` | Practical proactive | HELLO/TC flooding, deterministic greedy MPR selection, `hold_time_s` neighbor/topology expiry, bounded `seen_tc` |
 
 ---
 
-## Example results
+## Repository Milestones & Documentation
 
-Scenario: `scenarios/example.yaml` (≤15 sats, 180 s, seed 42).  
-Latencies include light-time + serialization (event-queue engine).
-
-| Protocol | Delivery | Residual | Mean latency | Control |
-|----------|----------|----------|--------------|---------|
-| `predictive` (instantaneous shortest path, zero control cost) | 1.000 | 0 | ~0.060 s | 0 |
-| practical_predictive | 1.000 | 0 | ~0.060 s | 288 |
-| aodv | 1.000 | 0 | ~0.069 s | 179 |
-| olsr | 0.974 | 0 | ~0.059 s | 15016 |
-
-AODV delivers all 39 example packets. An earlier build reported delivery ~0.69 and residual ~12; that was not RERR. The reverse route ignored a newer origin sequence, so after the first route expired the returning RREP was discarded and DATA stayed buffered. RREP is forwarded toward the origin. OLSR's control count is stable across process hash seeds (MPR ties break by node name). One OLSR data packet is still dropped.
-
----
-
-## Topology performance
-
-Spatial hash vs brute force (synthetic LEO, max_range 3000 km):
-
-| N | Brute | Spatial | Speedup |
-|--:|------:|--------:|--------:|
-| 100 | ~37 ms | ~5 ms | ~7× |
-| 400 | ~579 ms | ~87 ms | ~7× |
-
----
-
-## Assumptions & limits
-
-- SGP4 + first-order GMST ECEF (no polar motion); adequate for topology **trends**, not cm geodesy.
-- Capacity model is bit-rate FIFO per directed link; no full MAC contention.
-- Topology evolves on the scenario `time_step_s` grid; packets use continuous time.
-- Sample TLE set is small/synthetic — fetch live sets with `scripts/fetch_tles.py` when network allows.
-- Starlink terms restrict product use of the live service; this simulator does not touch the live network.
-
----
-
-## Documentation
-
-| Doc | Content |
-|-----|---------|
-| `docs/AUDIT.md` | Full repository audit and phase history |
-| `docs/ENGINE.md` | Event model, delays, metrics conventions |
-| `docs/PHASE2.md` | Routing improvements |
-| `docs/PHASE3.md` | Spatial index and benchmarks |
-| `docs/PHASE4.md` | Large-constellation profiling |
-| `docs/PHASE5.md` | Connectivity-aware traffic and fair comparison |
-| `docs/PHASE6.md` | Control-byte accounting and sensitivity |
-| `docs/PHASE7.md` | Goodput, hop metrics, comparison scenario |
+- **Phases 0–4 (`docs/AUDIT.md`, `docs/ENGINE.md`, `docs/PHASE2.md`–`docs/PHASE7.md`)**:
+  - Chronological discrete-event engine, real propagation + serialization timing, strict packet conservation (`sent == delivered + dropped + residual`), control-byte accounting, Spatial Hash O(1) edge indexing, link fidelity (per-link capacity/loss, ISL degree caps, transmitter concurrency), OMM live data, stochastic workloads + confidence intervals, and interactive GUIs.
 
 ---
 
 ## Tests
 
 ```bash
-PYTHONPATH=. pytest tests/ -q
+# Run full suite (core + codex + FastAPI backend + real GP data + Streamlit GUI)
+pytest tests -q
 ```
 
-Covers geometry (GMST/LOS), event delays, queue drops, TTL, loss, accounting, metrics edge cases, static routing, reverse-route sequence, intermediate RREP/RERR, OLSR expiry and MPR tie-break, spatial↔brute equivalence.
+GitHub Actions CI runs `pytest tests -q` on every push and pull request (see [.github/workflows/ci.yml](.github/workflows/ci.yml)). Playwright visual regression checks run automatically when Google Chrome is present and skip cleanly on headless CI runners without Chrome.
 
-## GUI
-
-Install the pinned GUI dependencies with the project requirements, then launch
-the local Streamlit app from the repository root:
+For Mission Control frontend verification:
 
 ```bash
-pip install -r requirements.txt
-streamlit run gui/app.py
+cd web && npm run build
 ```
 
-The sidebar loads `scenarios/example.yaml` by default. Edit the time range,
-TLE snapshot, satellite limit, ground sites, links, and flows, then press **Run**.
-Choose one protocol or **all three** (AODV, OLSR, predictive) for a same-seed
-comparison. The globe includes an epoch slider and Plotly play/pause controls;
-metrics show per-flow CSV data and the topology/delivery series. Saved manifests
-and flow CSV files can be reloaded or deleted from Run History.
+---
 
-Reproducibility identifiers shown in the run view include the seed, TLE
-snapshot ID, and SHA-256 hash of the normalized config. Topology capture can be
-downsampled with “Store every Nth topology step” to reduce GUI memory use.
+## License
 
-**Limitations:** topology is sampled on the existing `time_step_s` grid and is
-not interpolated between snapshots. The GUI does not add RF, MAC, or routing
-behavior. The predictive/oracle protocol uses future topology and is a benchmark
-only. Flow CSVs contain aggregate flow statistics, so latency and hop
-histograms describe flow means rather than individual packets. Larger runs may
-take time even though progress updates are shown. Protocols remain simplified
-research models and are not RFC-compliant or flight software.
-
-### Manual acceptance checklist
-
-- [ ] `streamlit run gui/app.py` opens with `example.yaml` selected.
-- [ ] A run with `max_sats=50` completes and shows the globe and metrics.
-- [ ] Scrubbing time changes the active links on the globe.
-- [ ] **All three** produces the protocol comparison view.
-- [ ] Run History reloads a past run without simulating it again.
-
-<!-- Screenshot placeholders: add captures of the Globe, Metrics, and Compare views here. -->
-
-See [GUI integration notes](docs/GUI_INTEGRATION_NOTES.md) for the exact
-engine API, scenario schema, observer state, and remaining integration limits.
+Released under the [MIT License](LICENSE).
