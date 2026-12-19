@@ -88,12 +88,12 @@ def test_load_tles_existing_format_and_alpha5_tle(tmp_path: Path) -> None:
     from orbit import load_tles
 
     sats = load_tles(ROOT / "data" / "starlink_sample.tle", max_sats=3)
-    assert list(sats) == ["44713", "44714", "44715"]
-    assert sats["44713"].name == "STARLINK-1007"
-    assert sats["44713"].norad_id == 44713
+    assert list(sats) == ["44714", "44718", "44723"]
+    assert sats["44714"].name == "STARLINK-1008"
+    assert sats["44714"].norad_id == 44714
 
-    filtered = load_tles(ROOT / "data" / "starlink_sample.tle", name_filter=["STARLINK-1007"])
-    assert list(filtered) == ["44713"]
+    filtered = load_tles(ROOT / "data" / "starlink_sample.tle", name_filter=["STARLINK-1008"])
+    assert list(filtered) == ["44714"]
 
     tle_file = tmp_path / "alpha5.tle"
     tle_file.write_text(

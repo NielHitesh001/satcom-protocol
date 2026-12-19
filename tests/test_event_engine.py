@@ -31,7 +31,7 @@ def _minimal_scenario_dict(tmp_path: Path, **overrides) -> dict:
     tle = pkg / "data" / "starlink_sample.tle"
     data = {
         "name": "unit",
-        "start_time_utc": "2026-01-01T00:00:00Z",
+        "start_time_utc": "2026-11-09T17:00:00Z",
         "duration_s": 60,
         "time_step_s": 30,
         "tle_path": str(tle),
@@ -50,8 +50,8 @@ def _minimal_scenario_dict(tmp_path: Path, **overrides) -> dict:
         "traffic": [
             {
                 "flow_id": "f1",
-                "source": "STARLINK-1007",
-                "destination": "STARLINK-1010",
+                "source": "STARLINK-1017",
+                "destination": "STARLINK-1020",
                 "start_s": 5,
                 "duration_s": 40,
                 "rate_pps": 0.5,
@@ -168,8 +168,8 @@ def test_congestion_drops_with_tiny_queue(tmp_path):
         traffic=[
             {
                 "flow_id": "burst",
-                "source": "STARLINK-1007",
-                "destination": "STARLINK-1010",
+                "source": "STARLINK-1017",
+                "destination": "STARLINK-1020",
                 "start_s": 1,
                 "duration_s": 30,
                 "rate_pps": 20.0,
@@ -190,8 +190,8 @@ def test_larger_queue_drops_fewer_packets(tmp_path):
     traffic = [
         {
             "flow_id": "burst",
-            "source": "STARLINK-1007",
-            "destination": "STARLINK-1010",
+            "source": "STARLINK-1017",
+            "destination": "STARLINK-1020",
             "start_s": 1,
             "duration_s": 30,
             "rate_pps": 20.0,
@@ -228,8 +228,8 @@ def test_data_ttl_zero_is_dropped_and_not_aliased(tmp_path):
     snap = next((s for s in sim.snapshots if any(s.adj.values())), None)
     if snap is None:
         pytest.skip("no links in sample")
-    src = next(k for k, s in sim.satellites.items() if s.name == "STARLINK-1007")
-    dst = next(k for k, s in sim.satellites.items() if s.name == "STARLINK-1010")
+    src = next(k for k, s in sim.satellites.items() if s.name == "STARLINK-1017")
+    dst = next(k for k, s in sim.satellites.items() if s.name == "STARLINK-1020")
     neighs = sorted(snap.adj.get(src, []))
     if len(neighs) < 1:
         pytest.skip("source has no neighbour")
@@ -407,8 +407,8 @@ def test_aodv_failed_discovery_drops_buffered_data_after_retry_budget(tmp_path):
         traffic=[
             {
                 "flow_id": "f1",
-                "source": "STARLINK-1007",
-                "destination": "STARLINK-1010",
+                "source": "STARLINK-1017",
+                "destination": "STARLINK-1020",
                 "start_s": 1,
                 "duration_s": 1,
                 "rate_pps": 1.0,
@@ -437,8 +437,8 @@ def test_short_duration_may_leave_residual(tmp_path):
         traffic=[
             {
                 "flow_id": "f1",
-                "source": "STARLINK-1007",
-                "destination": "STARLINK-1010",
+                "source": "STARLINK-1017",
+                "destination": "STARLINK-1020",
                 "start_s": 1,
                 "duration_s": 5,
                 "rate_pps": 2.0,

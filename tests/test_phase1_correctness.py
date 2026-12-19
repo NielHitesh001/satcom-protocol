@@ -111,8 +111,8 @@ def test_two_flows_with_identical_endpoints_tracked_separately() -> None:
             "traffic": [
                 {
                     "flow_id": "flow_a",
-                    "source": "STARLINK-1007",
-                    "destination": "STARLINK-1010",
+                    "source": "STARLINK-1012",
+                    "destination": "STARLINK-1020",
                     "start_s": 1.0,
                     "duration_s": 10.0,
                     "rate_pps": 1.0,
@@ -120,8 +120,8 @@ def test_two_flows_with_identical_endpoints_tracked_separately() -> None:
                 },
                 {
                     "flow_id": "flow_b",
-                    "source": "STARLINK-1007",
-                    "destination": "STARLINK-1010",
+                    "source": "STARLINK-1012",
+                    "destination": "STARLINK-1020",
                     "start_s": 1.0,
                     "duration_s": 10.0,
                     "rate_pps": 0.5,
@@ -170,7 +170,7 @@ def test_startup_rejects_unknown_flow_endpoints() -> None:
                 {
                     "flow_id": "f1",
                     "source": "NO-SUCH-NODE",
-                    "destination": "STARLINK-1010",
+                    "destination": "STARLINK-1020",
                     "start_s": 1.0,
                     "duration_s": 5.0,
                     "rate_pps": 1.0,
@@ -187,7 +187,7 @@ def test_startup_rejects_unknown_flow_endpoints() -> None:
             "traffic": [
                 {
                     "flow_id": "f1",
-                    "source": "STARLINK-1007",
+                    "source": "STARLINK-1012",
                     "destination": "MISSING-DST",
                     "start_s": 1.0,
                     "duration_s": 5.0,
@@ -216,11 +216,11 @@ def test_startup_rejects_ground_site_colliding_with_satellite_name() -> None:
             "tle_path": str(tle),
             "max_sats": 8,
             "protocol": "predictive",
-            "ground_sites": [{"name": "STARLINK-1007", "lat_deg": 12.97, "lon_deg": 77.59}],
+            "ground_sites": [{"name": "STARLINK-1008", "lat_deg": 12.97, "lon_deg": 77.59}],
             "traffic": [],
         }
     )
-    with pytest.raises(ValueError, match="STARLINK-1007"):
+    with pytest.raises(ValueError, match="STARLINK-1008"):
         Simulator(scn)
 
 
@@ -253,8 +253,8 @@ def test_link_down_drops_untransmitted_and_queued_data_and_clears_link_state() -
             "traffic": [
                 {
                     "flow_id": "f1",
-                    "source": "STARLINK-1007",
-                    "destination": "STARLINK-1008",
+                    "source": "STARLINK-1008",
+                    "destination": "STARLINK-1012",
                     "start_s": 99.0,  # disable auto-generated traffic; we inject controlled times
                     "duration_s": 1.0,
                     "rate_pps": 1.0,
@@ -534,7 +534,7 @@ def test_control_counts_match_scheduled_transmissions(protocol: str, loss_prob: 
     scn = Scenario.from_dict(
         {
             "name": f"ctrl_{protocol}_{loss_prob}",
-            "start_time_utc": "2026-01-01T00:00:00Z",
+            "start_time_utc": "2026-11-09T17:00:00Z",
             "duration_s": 40.0,
             "time_step_s": 10.0,
             "tle_path": str(tle),
@@ -546,8 +546,8 @@ def test_control_counts_match_scheduled_transmissions(protocol: str, loss_prob: 
             "traffic": [
                 {
                     "flow_id": "f1",
-                    "source": "STARLINK-1007",
-                    "destination": "STARLINK-1020",
+                    "source": "STARLINK-1017",
+                    "destination": "STARLINK-1046",
                     "start_s": 2.0,
                     "duration_s": 30.0,
                     "rate_pps": 0.3,
@@ -590,8 +590,8 @@ def test_control_counts_zero_when_no_transmissions_scheduled(protocol: str) -> N
             "traffic": [
                 {
                     "flow_id": "f1",
-                    "source": "STARLINK-1007",
-                    "destination": "STARLINK-1008",
+                    "source": "STARLINK-1008",
+                    "destination": "STARLINK-1012",
                     "start_s": 1.0,
                     "duration_s": 2.0,
                     "rate_pps": 1.0,

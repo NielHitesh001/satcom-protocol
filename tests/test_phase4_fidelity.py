@@ -197,7 +197,7 @@ def test_separate_isl_and_ground_capacity_and_loss() -> None:
                     {
                         "flow_id": "f_gnd",
                         "source": "GND-1",
-                        "destination": "STARLINK-1007",
+                        "destination": "STARLINK-1008",
                         "start_s": 0.0,
                         "duration_s": 1.0,
                         "rate_pps": 1.0,
@@ -205,8 +205,8 @@ def test_separate_isl_and_ground_capacity_and_loss() -> None:
                     },
                     {
                         "flow_id": "f_isl",
-                        "source": "STARLINK-1007",
-                        "destination": "STARLINK-1008",
+                        "source": "STARLINK-1008",
+                        "destination": "STARLINK-1012",
                         "start_s": 0.0,
                         "duration_s": 1.0,
                         "rate_pps": 1.0,
@@ -215,7 +215,7 @@ def test_separate_isl_and_ground_capacity_and_loss() -> None:
                     {
                         "flow_id": "f_e2e",
                         "source": "GND-1",
-                        "destination": "STARLINK-1008",
+                        "destination": "STARLINK-1012",
                         "start_s": 0.5,
                         "duration_s": 1.0,
                         "rate_pps": 1.0,
@@ -301,14 +301,14 @@ def test_per_node_transmitter_limit_serializes_across_links() -> None:
                 "traffic": [
                     {
                         "flow_id": f"f{i}",
-                        "source": "STARLINK-1007",
+                        "source": "STARLINK-1008",
                         "destination": dst,
                         "start_s": 0.0,
                         "duration_s": 1.0,
                         "rate_pps": 1.0,
                         "packet_size_bytes": 12500,
                     }
-                    for i, dst in enumerate(("STARLINK-1008", "STARLINK-1009", "STARLINK-1010"), 1)
+                    for i, dst in enumerate(("STARLINK-1012", "STARLINK-1017", "STARLINK-1020"), 1)
                 ],
             }
         )
@@ -379,8 +379,8 @@ def test_per_node_transmitter_limit_same_link_pipelining_and_teardown() -> None:
             "traffic": [
                 {
                     "flow_id": "f1",
-                    "source": "STARLINK-1007",
-                    "destination": "STARLINK-1008",
+                    "source": "STARLINK-1008",
+                    "destination": "STARLINK-1012",
                     "start_s": 0.0,
                     "duration_s": 1.0,
                     "rate_pps": 1.0,
@@ -388,8 +388,8 @@ def test_per_node_transmitter_limit_same_link_pipelining_and_teardown() -> None:
                 },
                 {
                     "flow_id": "f2",
-                    "source": "STARLINK-1007",
-                    "destination": "STARLINK-1009",
+                    "source": "STARLINK-1008",
+                    "destination": "STARLINK-1017",
                     "start_s": 0.0,
                     "duration_s": 1.0,
                     "rate_pps": 1.0,
@@ -475,8 +475,8 @@ def test_oracle_routes_over_future_snapshots_across_link_changes() -> None:
             "traffic": [
                 {
                     "flow_id": "f1",
-                    "source": "STARLINK-1007",
-                    "destination": "STARLINK-1011",
+                    "source": "STARLINK-1008",
+                    "destination": "STARLINK-1039",
                     "start_s": 0.0,
                     "duration_s": 0.01,
                     "rate_pps": 1.0,
