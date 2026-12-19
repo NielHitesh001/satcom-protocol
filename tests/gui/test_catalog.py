@@ -23,7 +23,8 @@ def test_catalog_load_filters_age_inclination_regex_and_count():
 
 
 def test_catalog_cache_avoids_network_until_two_hour_refresh(tmp_path):
-    path = tmp_path / "starlink_20261210T110000Z.json"
+    fresh_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = tmp_path / f"starlink_{fresh_stamp}.json"
     path.write_text(FIXTURE.read_text())
     assert fetch_group("starlink", tmp_path) == path
 

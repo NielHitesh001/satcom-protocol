@@ -180,7 +180,7 @@ def render_live() -> None:
         fetch = st.button("Fetch / load latest group", type="primary")
     with c2:
         cap = int(st.slider("Satellite cap", min_value=100, max_value=50000, value=500, step=50, help="A warning appears above 1,000 selected satellites. Increase to include a full group."))
-        refresh_s = int(st.selectbox("Refresh interval", [1, 2, 5, 10], index=0, format_func=lambda value: f"{value} s"))
+        refresh_s = int(st.selectbox("Refresh interval", [1, 2, 5, 10], index=2, format_func=lambda value: f"{value} s"))
     with c3:
         alt_low, alt_high = st.slider("Perigee altitude band · km", 0, 60000, (0, 60000), step=50)
         inc_low, inc_high = st.slider("Inclination band · °", 0, 180, (0, 180))

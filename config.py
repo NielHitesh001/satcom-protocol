@@ -246,4 +246,6 @@ def load_scenario(path: str | Path) -> Scenario:
 def dump_scenario(scenario: Scenario | Dict[str, Any], path: str | Path) -> None:
     """Write a validated scenario mapping as readable YAML."""
     value = scenario if isinstance(scenario, Scenario) else Scenario.from_dict(scenario)
-    Path(path).write_text(yaml.safe_dump(value.to_dict(), sort_keys=False), encoding="utf-8")
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(yaml.safe_dump(value.to_dict(), sort_keys=False), encoding="utf-8")

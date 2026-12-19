@@ -138,15 +138,22 @@ def render_scenario_editor() -> tuple[dict[str, Any], str, int, bool, int]:
         link_data: dict[str, Any] = {}
         link_units = {"max_range_km": "km", "min_elevation_deg": "°", "capacity_mbps": "Mbps"}
         cols = st.columns(3, gap="medium")
-        for index, field in enumerate(fields(LinkParams)):
+        editable_fields = [
+            f for f in fields(LinkParams)
+            if f.name in {"max_range_km", "min_elevation_deg", "capacity_mbps", "loss_prob", "queue_limit"}
+            or link_source.get(f.name) is not None
+        ]
+        for index, field in enumerate(editable_fields):
             value = link_source.get(field.name, field.default)
+            if value is None:
+                continue
             label = field.name.replace("_", " ").title()
             help_text = _field_help(field.name, link_units.get(field.name))
             with cols[index % len(cols)]:
                 if field.name == "loss_prob":
                     link_data[field.name] = st.slider("Packet loss probability", 0.0, 1.0, float(value), 0.01, key=f"{prefix}_link_{field.name}", help=help_text)
-                elif field.name == "queue_limit":
-                    link_data[field.name] = int(st.number_input("Queue limit · packets", min_value=0, value=int(value), step=1, key=f"{prefix}_link_{field.name}", help=help_text))
+                elif field.name in {"queue_limit", "max_isl_degree", "max_transmitters_per_node"}:
+                    link_data[field.name] = int(st.number_input(f"{label}{' · packets' if field.name == 'queue_limit' else ''}", min_value=0, value=int(value), step=1, key=f"{prefix}_link_{field.name}", help=help_text))
                 else:
                     link_data[field.name] = st.number_input(f"{label}{' · ' + link_units[field.name] if field.name in link_units else ''}", min_value=0.0, value=float(value), step=100.0 if field.name == "max_range_km" else 1.0, key=f"{prefix}_link_{field.name}", help=help_text)
 

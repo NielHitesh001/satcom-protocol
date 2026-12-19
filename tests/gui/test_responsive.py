@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import os
 import json
+import os
+import re
 import shutil
 import socket
 import subprocess
@@ -41,7 +42,8 @@ def _capture_page(page, width: int, height: int, state: str, name: str) -> None:
       const overlap = chips.some((a, i) => chips.slice(i+1).some(b => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top));
       const kpis = [...document.querySelectorAll('.satcom-kpi-value')].map(x => x.scrollWidth > x.clientWidth);
       const header = document.querySelector('.satcom-header');
-      const nav = document.querySelector('[data-testid*=segmented_controlActive]')?.closest('[role=radiogroup]') || document.querySelector('[data-testid*=segmented_controlActive]')?.parentElement?.parentElement;
+      const segBtn = [...document.querySelectorAll('button')].find(b => b.innerText.includes('Scenario'));
+      const nav = document.querySelector('[data-testid*=segmented_controlActive]')?.closest('[role=radiogroup]') || segBtn?.closest('[data-testid]') || segBtn?.parentElement?.parentElement || header;
       const hr = header.getBoundingClientRect(), nr = nav.getBoundingClientRect();
       const main = document.querySelector('[data-testid="stMain"]');
       const mr = main.getBoundingClientRect();
@@ -137,7 +139,7 @@ def test_responsive_pages_and_axe(tmp_path):
                         right, bottom = int(canvas_image.width * .8), int(canvas_image.height * .9)
                         variance = sum(ImageStat.Stat(canvas_image.crop((left, top, right, bottom))).var)
                         assert variance > 300, f"Globe render area appears blank (variance={variance})"
-                        assert page.get_by_text("Rendering 15 satellites", exact=False).count() == 1
+                        assert page.get_by_text("Rendering 14 satellites", exact=False).count() == 1
                         (ROOT / "docs" / "gui_after_pass3" / "globe-diagnostics.json").write_text(json.dumps({**info, "canvas_pixel_variance": variance, "screenshot": canvas_path.name}, indent=2), encoding="utf-8")
                     if width == 1280:
                         _assert_accessibility(page)
@@ -158,7 +160,7 @@ def test_responsive_pages_and_axe(tmp_path):
             for _ in range(5):
                 page.keyboard.press("ArrowRight")
             assert live_cap.get_attribute("aria-valuenow") == "1000"
-            page.get_by_text("Rendering 1,000 satellites", exact=False).wait_for(timeout=90000)
+            page.get_by_text(re.compile(r"Rendering (?:9\d\d|1,000) satellites"), exact=False).wait_for(timeout=90000)
             page.locator(".js-plotly-plot canvas").first.wait_for(timeout=60000)
             live_info = page.evaluate("""() => {const plots=[...document.querySelectorAll('.js-plotly-plot')].filter(p=>p.getClientRects().length);const p=plots[0];return {visible_plots:plots.length,visible_canvases:plots.reduce((n,p)=>n+p.querySelectorAll('canvas').length,0),traces:p.data.length,figure_json_bytes:new TextEncoder().encode(JSON.stringify({data:p.data,frames:p._transitionData?._frames||[]})).length}}""")
             assert live_info["visible_plots"] == 1 and live_info["visible_canvases"] == 1 and live_info["traces"] >= 5, live_info

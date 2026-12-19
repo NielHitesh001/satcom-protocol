@@ -98,6 +98,8 @@ def _build_name_filter(
 
 
 def _looks_like_omm_csv(path: Path) -> bool:
+    if path.suffix.lower() == ".json":
+        return False
     if path.suffix.lower() == ".csv":
         return True
     try:
@@ -106,6 +108,8 @@ def _looks_like_omm_csv(path: Path) -> bool:
                 stripped = line.strip()
                 if not stripped or stripped.startswith("#"):
                     continue
+                if stripped.startswith(("[", "{")):
+                    return False
                 upper = stripped.upper()
                 return "NORAD_CAT_ID" in upper and "," in stripped
     except OSError:
@@ -178,8 +182,6 @@ def load_tles(
     Supports 3-line (name + L1 + L2) TLEs, pure 2-line TLEs, and OMM CSV files.
     """
     path = Path(tle_path)
-    if _looks_like_omm_csv(path):
-        return load_omm_csv(path, max_sats=max_sats, name_filter=name_filter)
     if path.suffix.lower() == ".json":
         records = json.loads(path.read_text(encoding="utf-8"))
         filter_ids, filter_labels = _build_name_filter(name_filter)
@@ -211,6 +213,8 @@ def load_tles(
             if max_sats is not None and len(sats) >= max_sats:
                 break
         return sats
+    if _looks_like_omm_csv(path):
+        return load_omm_csv(path, max_sats=max_sats, name_filter=name_filter)
 
     lines = [
         ln.rstrip()
