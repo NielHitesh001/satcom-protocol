@@ -148,6 +148,7 @@ PYTHONPATH=. python -m experiments.protocol_probe --n 50 --seed 42
 ## 11. Changed / new files
 
 - `connectivity.py`  
-- `experiments/phase5_matrix.py`, `protocol_probe.py`, `stats_summary.py` (t-CI)  
-- `tests/test_phase5.py`  
+- `traffic.py`, `metrics.py`, `engine.py` (deterministic/Poisson workloads and `workload_fingerprint`)  
+- `experiments/phase5_matrix.py`, `protocol_probe.py`, `runner.py` & `stats_summary.py` (Student-t CIs)  
+- `tests/test_phase5.py`, `tests/test_traffic_reproducibility.py`  
 - `docs/PHASE5.md`  

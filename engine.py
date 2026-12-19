@@ -240,7 +240,10 @@ class Simulator:
     def _schedule_initial_events(self) -> None:
         for snapshot in self.snapshots:
             self._push(snapshot.time_s, "topology", payload=snapshot)
-        for generated in TrafficGenerator(self._resolved_traffic, self.scenario.seed).generate(self.scenario.duration_s):
+        traffic_gen = TrafficGenerator(self._resolved_traffic, self.scenario.seed)
+        generated_events = traffic_gen.generate(self.scenario.duration_s)
+        self.metrics.workload_fingerprint = traffic_gen.fingerprint(generated_events)
+        for generated in generated_events:
             self._packet_flow[generated.packet.pkt_id] = generated.flow_id
             self._push(generated.time_s, "inject", packet=generated.packet, payload=generated.flow_id)
         if isinstance(self.protocol, OLSRProtocol):

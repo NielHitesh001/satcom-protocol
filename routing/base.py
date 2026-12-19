@@ -56,7 +56,8 @@ class RoutingProtocol(ABC):
     """Abstract base class for all routing protocols."""
 
     def __init__(self, nodes: List[str], size_model: Optional[ControlSizeModel] = None):
-        self.nodes = set(nodes)
+        # Stable node order prevents hash randomization from changing ties.
+        self.nodes = tuple(sorted(nodes))
         self._control_sent = 0
         self._control_recv = 0
         self.size_model = size_model or ControlSizeModel()

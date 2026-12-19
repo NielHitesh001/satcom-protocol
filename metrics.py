@@ -108,6 +108,7 @@ class RunMetrics:
     events_processed: int = 0
     fetched_utc: Optional[str] = None
     element_epoch_utc: Optional[str] = None
+    workload_fingerprint: Optional[str] = None
 
     def summary_dict(self) -> dict:
         total_sent = sum(f.sent for f in self.flows.values())
@@ -177,6 +178,7 @@ class RunMetrics:
             "events_processed": self.events_processed,
             "fetched_utc": self.fetched_utc,
             "element_epoch_utc": self.element_epoch_utc,
+            "workload_fingerprint": self.workload_fingerprint,
         }
 
     def to_csv(self, path: str | Path) -> None:

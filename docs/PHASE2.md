@@ -24,11 +24,11 @@
 | Protocol | Delivery | Residual | Control |
 |----------|----------|----------|--------|
 | `predictive` *(instantaneous shortest path, zero control cost)* | 1.000 | 0 | 0 |
-| practical_predictive | 1.000 | 0 | 288 |
-| aodv | 1.000 | 0 | 179 |
-| olsr | 0.974 | 0 | 15016 |
+| `practical_predictive` | 1.000 | 0 | 252 |
+| `aodv` | 1.000 | 0 | 95 |
+| `olsr` | 0.974 | 0 | 8770 |
 
-The earlier AODV row (delivery 0.692, residual 12, control 174) was not RERR behaviour. Reverse-route install kept a shorter entry when the origin sequence was newer, so the RREP after expiry never reached the source. Sequence-aware reverse routes deliver all 39 example packets. OLSR control is 15016 with a lexical MPR tie-break (it used to follow set hash order).
+Measured on `scenarios/example.yaml` at epoch `2026-11-09T17:00:00Z` with the sourced 14-satellite Starlink sample (`data/starlink_sample.tle`, documented in `data/STARLINK_SAMPLE_PROVENANCE.md`). Reverse-route install preserves sequence-aware discovery and OLSR uses lexical tie-breaking (`sorted(...)`).
 
 Conservation `sent = delivered + dropped + residual` holds.
 

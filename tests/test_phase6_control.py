@@ -78,8 +78,8 @@ def test_engine_control_airtime_and_conservation(tmp_path: Path):
         "traffic": [
             {
                 "flow_id": "f1",
-                "source": "STARLINK-1007",
-                "destination": "STARLINK-1010",
+                "source": "STARLINK-1012",
+                "destination": "STARLINK-1020",
                 "start_s": 2,
                 "duration_s": 20,
                 "rate_pps": 0.5,

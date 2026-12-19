@@ -33,15 +33,15 @@ link:
 # selection in experiments/phase5_matrix.py or full_scale_sim.py for fairness.
 traffic:
   - flow_id: f1
-    source: STARLINK-1007
-    destination: STARLINK-1020
+    source: STARLINK-1017
+    destination: STARLINK-1046
     start_s: 5
     duration_s: 90
     rate_pps: 0.5
     packet_size_bytes: 512
   - flow_id: f2
-    source: STARLINK-1010
-    destination: STARLINK-1015
+    source: STARLINK-1047
+    destination: STARLINK-1114
     start_s: 10
     duration_s: 80
     rate_pps: 0.3
