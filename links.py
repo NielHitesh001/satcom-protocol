@@ -2,9 +2,9 @@
 links.py – Compute time-varying satellite / ground topology.
 
 A link exists when:
-  1. Line-of-sight is clear (segment does not intersect Earth)
-  2. Range <= max_range_km
-  3. For ground↔sat: elevation >= min_elevation_deg
+  1. Range <= max_range_km
+  2. For sat↔sat: line-of-sight is clear (segment does not intersect Earth)
+  3. For ground↔sat: elevation > 0 and elevation >= min_elevation_deg
 
 Sat–sat candidate pairs use a 3-D spatial hash grid (cell size = max_range_km)
 so complexity is O(N · k) instead of O(N²) for sparse LEO graphs.
@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, Set, Tuple
 import numpy as np
 
 from config import LinkParams
-from orbit import WGS84_A, ground_site_ecef
+from orbit import WGS84_A, WGS84_E2, ground_site_ecef
 
 
 C_LIGHT_KM_S = 299792.458  # km/s
@@ -36,6 +36,7 @@ class LinkEdge:
     delay_s: float
     capacity_mbps: float
     distance_km: float
+    loss_prob: Optional[float] = None
 
 
 @dataclass
@@ -54,8 +55,13 @@ class TopologySnapshot:
                 self.edge_index[key] = e
 
 
-def los_clear(p1: np.ndarray, p2: np.ndarray, earth_radius_km: float = WGS84_A) -> bool:
-    """True if the segment p1–p2 does not pass closer than Earth radius to origin."""
+def los_clear(
+    p1: np.ndarray,
+    p2: np.ndarray,
+    earth_radius_km: float = WGS84_A,
+    min_altitude_km: float = 0.0,
+) -> bool:
+    """True if the segment p1–p2 does not pass closer than earth_radius_km + min_altitude_km to origin."""
     d = p2 - p1
     a = float(np.dot(d, d))
     if a < 1e-12:
@@ -63,17 +69,35 @@ def los_clear(p1: np.ndarray, p2: np.ndarray, earth_radius_km: float = WGS84_A) 
     t = -float(np.dot(p1, d)) / a
     t_clamped = float(np.clip(t, 0.0, 1.0))
     closest = p1 + t_clamped * d
-    return float(np.linalg.norm(closest)) >= earth_radius_km - 1e-3
+    return float(np.linalg.norm(closest)) >= (earth_radius_km + min_altitude_km) - 1e-3
+
+
+def _wgs84_geodetic_normal(ecef: np.ndarray) -> np.ndarray:
+    """Return unit outward normal to the WGS-84 ellipsoid at an ECEF point."""
+    x, y, z = float(ecef[0]), float(ecef[1]), float(ecef[2])
+    p = float(np.hypot(x, y))
+    lon = float(np.arctan2(y, x))
+    lat = float(np.arctan2(z, p * (1.0 - WGS84_E2)))
+    for _ in range(4):
+        sin_lat = float(np.sin(lat))
+        n_rad = WGS84_A / float(np.sqrt(1.0 - WGS84_E2 * sin_lat * sin_lat))
+        lat = float(np.arctan2(z + n_rad * WGS84_E2 * sin_lat, p))
+    cos_lat = float(np.cos(lat))
+    return np.array(
+        [cos_lat * np.cos(lon), cos_lat * np.sin(lon), np.sin(lat)],
+        dtype=np.float64,
+    )
 
 
 def elevation_deg(sat_ecef: np.ndarray, ground_ecef: np.ndarray) -> float:
-    """Elevation angle of satellite as seen from ground site (degrees)."""
+    """Elevation angle of satellite above the WGS-84 geodetic horizon (degrees)."""
     los = sat_ecef - ground_ecef
-    up = ground_ecef / np.linalg.norm(ground_ecef)
-    cos_zenith = np.dot(los, up) / np.linalg.norm(los)
-    cos_zenith = np.clip(cos_zenith, -1.0, 1.0)
-    elev = 90.0 - np.degrees(np.arccos(cos_zenith))
-    return float(elev)
+    los_norm = float(np.linalg.norm(los))
+    if los_norm < 1e-12:
+        return 90.0
+    up = _wgs84_geodetic_normal(ground_ecef)
+    sin_elev = float(np.clip(np.dot(los, up) / los_norm, -1.0, 1.0))
+    return float(np.degrees(np.arcsin(sin_elev)))
 
 
 def _cell_key(pos: np.ndarray, cell_size: float) -> Tuple[int, int, int]:
@@ -177,20 +201,33 @@ def compute_snapshot(
             pairs = _candidate_pairs_spatial(sat_names, sat_positions, params.max_range_km)
         else:
             pairs = _candidate_pairs_bruteforce(sat_names, sat_positions)
-
+        candidates: List[Tuple[float, str, str]] = []
         for u, v in pairs:
             p1, p2 = sat_positions[u], sat_positions[v]
             dist = float(np.linalg.norm(p2 - p1))
-            if dist > params.max_range_km:
-                continue
-            if not los_clear(p1, p2):
+            if dist <= params.max_range_km and los_clear(p1, p2, WGS84_A, params.min_grazing_altitude_km):
+                candidates.append((dist, u, v))
+
+        # A satellite has a finite number of steerable ISL terminals.  When a
+        # degree cap is configured, retain the shortest feasible links first.
+        degree: Dict[str, int] = defaultdict(int)
+        degree_cap = params.max_isl_degree
+        ordered_candidates = sorted(candidates) if degree_cap is not None else candidates
+        isl_cap = params.effective_isl_capacity_mbps()
+        isl_loss = params.effective_isl_loss_prob()
+        for dist, u, v in ordered_candidates:
+            if degree_cap is not None and (degree[u] >= degree_cap or degree[v] >= degree_cap):
                 continue
             delay = dist / C_LIGHT_KM_S
-            edges.append(LinkEdge(u, v, delay, params.capacity_mbps, dist))
+            edges.append(LinkEdge(u, v, delay, isl_cap, dist, isl_loss))
             adj[u].add(v)
             adj[v].add(u)
+            degree[u] += 1
+            degree[v] += 1
 
     if include_ground_sat:
+        gnd_cap = params.effective_ground_capacity_mbps()
+        gnd_loss = params.effective_ground_loss_prob()
         for g in gnd_names:
             gp = ground_positions[g]
             for s in sat_names:
@@ -201,12 +238,10 @@ def compute_snapshot(
                 if dist > params.max_range_km:
                     continue
                 elev = elevation_deg(sp, gp)
-                if elev < params.min_elevation_deg:
-                    continue
-                if not los_clear(gp, sp):
+                if elev <= 0.0 or elev < params.min_elevation_deg:
                     continue
                 delay = dist / C_LIGHT_KM_S
-                edges.append(LinkEdge(g, s, delay, params.capacity_mbps, dist))
+                edges.append(LinkEdge(g, s, delay, gnd_cap, dist, gnd_loss))
                 adj[g].add(s)
                 adj[s].add(g)
 

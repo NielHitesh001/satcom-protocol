@@ -228,7 +228,8 @@ def test_data_ttl_zero_is_dropped_and_not_aliased(tmp_path):
     snap = next((s for s in sim.snapshots if any(s.adj.values())), None)
     if snap is None:
         pytest.skip("no links in sample")
-    src = "STARLINK-1007"
+    src = next(k for k, s in sim.satellites.items() if s.name == "STARLINK-1007")
+    dst = next(k for k, s in sim.satellites.items() if s.name == "STARLINK-1010")
     neighs = sorted(snap.adj.get(src, []))
     if len(neighs) < 1:
         pytest.skip("source has no neighbour")
@@ -236,7 +237,7 @@ def test_data_ttl_zero_is_dropped_and_not_aliased(tmp_path):
     dead = Packet(
         pkt_id=1,
         src=src,
-        dst="STARLINK-1010",
+        dst=dst,
         type=PacketType.DATA,
         size_bytes=256,
         creation_time_s=0.0,
@@ -252,7 +253,7 @@ def test_data_ttl_zero_is_dropped_and_not_aliased(tmp_path):
     live = Packet(
         pkt_id=2,
         src=src,
-        dst="STARLINK-1010",
+        dst=dst,
         type=PacketType.DATA,
         size_bytes=256,
         creation_time_s=0.0,

@@ -23,20 +23,26 @@ Assumptions
 
 from __future__ import annotations
 
+import json
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Set, Tuple
 
 import numpy as np
 from sgp4.api import Satrec, jday
 from sgp4.conveniences import sat_epoch_datetime
+from sgp4.omm import initialize as omm_initialize, parse_csv as omm_parse_csv
 
 
 # WGS-84 constants
 WGS84_A = 6378.137          # km
 WGS84_F = 1.0 / 298.257223563
 WGS84_E2 = WGS84_F * (2.0 - WGS84_F)
+
+# Standard Space-Track / NORAD Alpha-5 alphabet (omits I and O)
+_ALPHA5_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 
 
 @dataclass
@@ -47,18 +53,140 @@ class SatelliteState:
     epoch: datetime
 
 
+def parse_norad_id(raw: str | int) -> int:
+    """Parse a standard 1–5 digit, 6-digit (1..999999), or Alpha-5 NORAD catalog ID."""
+    if isinstance(raw, bool):
+        raise ValueError(f"Invalid NORAD catalog ID: {raw!r}")
+    if isinstance(raw, int):
+        if 1 <= raw <= 999_999:
+            return raw
+        raise ValueError(f"NORAD catalog ID out of range: {raw!r}")
+    token = str(raw).strip().upper()
+    if not token:
+        raise ValueError("Empty NORAD catalog ID")
+    if token.isdigit():
+        if len(token) > 6:
+            raise ValueError(f"NORAD catalog ID too long: {raw!r}")
+        value = int(token)
+        if 1 <= value <= 999_999:
+            return value
+        raise ValueError(f"NORAD catalog ID out of range: {raw!r}")
+    if len(token) == 5 and token[0] in _ALPHA5_ALPHABET and token[1:].isdigit():
+        prefix = 10 + _ALPHA5_ALPHABET.index(token[0])
+        return prefix * 10_000 + int(token[1:])
+    raise ValueError(f"Invalid NORAD catalog ID: {raw!r}")
+
+
+def canonical_norad_id(raw: str | int) -> str:
+    """Return the canonical decimal string key for a NORAD catalog ID."""
+    return str(parse_norad_id(raw))
+
+
+def _build_name_filter(
+    name_filter: Optional[List[str]],
+) -> Tuple[Set[str], Set[str]]:
+    if not name_filter:
+        return set(), set()
+    labels = {str(item).strip() for item in name_filter if str(item).strip()}
+    ids: Set[str] = set()
+    for item in labels:
+        try:
+            ids.add(canonical_norad_id(item))
+        except ValueError:
+            pass
+    return ids, labels
+
+
+def _looks_like_omm_csv(path: Path) -> bool:
+    if path.suffix.lower() == ".csv":
+        return True
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                upper = stripped.upper()
+                return "NORAD_CAT_ID" in upper and "," in stripped
+    except OSError:
+        return False
+    return False
+
+
+def load_omm_csv(
+    csv_path: str | Path,
+    max_sats: Optional[int] = None,
+    name_filter: Optional[List[str]] = None,
+) -> Dict[str, SatelliteState]:
+    """Load an OMM CSV file (e.g. CelesTrak FORMAT=csv) keyed by canonical NORAD ID."""
+    path = Path(csv_path)
+    filter_ids, filter_labels = _build_name_filter(name_filter)
+    sats: Dict[str, SatelliteState] = {}
+
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        for row in omm_parse_csv(handle):
+            if not row or not row.get("NORAD_CAT_ID"):
+                continue
+            try:
+                norad = parse_norad_id(row["NORAD_CAT_ID"])
+            except ValueError:
+                continue
+            key = str(norad)
+            label = str(row.get("OBJECT_NAME") or f"SAT-{key}").strip() or f"SAT-{key}"
+            if name_filter and key not in filter_ids and label not in filter_labels:
+                continue
+
+            try:
+                raw_epoch = str(row["EPOCH"]).strip()
+                dt = datetime.fromisoformat(raw_epoch.replace("Z", "+00:00"))
+                epoch_utc = (
+                    dt.replace(tzinfo=timezone.utc)
+                    if dt.tzinfo is None
+                    else dt.astimezone(timezone.utc)
+                )
+                omm_row = dict(row)
+                omm_row["EPOCH"] = epoch_utc.replace(tzinfo=None).strftime(
+                    "%Y-%m-%dT%H:%M:%S.%f"
+                )
+                # sgp4.omm.initialize calls int(NORAD_CAT_ID) and sgp4init rejects > 339999.
+                omm_row["NORAD_CAT_ID"] = str(norad) if norad <= 339_999 else "0"
+                sat = Satrec()
+                omm_initialize(sat, omm_row)
+            except (KeyError, TypeError, ValueError):
+                continue
+
+            sats[key] = SatelliteState(
+                name=label,
+                norad_id=norad,
+                satrec=sat,
+                epoch=epoch_utc,
+            )
+            if max_sats is not None and len(sats) >= max_sats:
+                break
+
+    return sats
+
+
 def load_tles(
     tle_path: str | Path,
     max_sats: Optional[int] = None,
     name_filter: Optional[List[str]] = None,
 ) -> Dict[str, SatelliteState]:
     """
-    Parse a TLE file and return a dict of SatelliteState objects.
+    Parse a TLE or OMM CSV file and return a dict of SatelliteState keyed by NORAD ID.
 
-    Supports both 3-line (name + L1 + L2) and pure 2-line formats.
+    Supports 3-line (name + L1 + L2) TLEs, pure 2-line TLEs, and OMM CSV files.
     """
     path = Path(tle_path)
-    lines = [ln.rstrip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    if _looks_like_omm_csv(path):
+        return load_omm_csv(path, max_sats=max_sats, name_filter=name_filter)
+
+    lines = [
+        ln.rstrip()
+        for ln in path.read_text(encoding="utf-8").splitlines()
+        if ln.strip() and not ln.lstrip().startswith("#")
+    ]
+    filter_ids, filter_labels = _build_name_filter(name_filter)
 
     sats: Dict[str, SatelliteState] = {}
     i = 0
@@ -81,25 +209,98 @@ def load_tles(
             continue
 
         try:
+            norad = parse_norad_id(l1[2:7].strip())
             sat = Satrec.twoline2rv(l1, l2)
         except Exception:
             continue
 
-        norad = int(l1[2:7])
-        # Prefer the common name if it looks like STARLINK-xxxx
+        key = str(norad)
+        # Prefer a descriptive label if 2-line TLE had none
         if name.startswith("SAT-") and "STARLINK" in l1.upper():
-            name = f"STARLINK-{norad}"
+            name = f"STARLINK-{key}"
 
-        if name_filter and name not in name_filter:
+        if name_filter and key not in filter_ids and name not in filter_labels:
             continue
 
         epoch = sat_epoch_datetime(sat)
-        sats[name] = SatelliteState(name=name, norad_id=norad, satrec=sat, epoch=epoch)
+        sats[key] = SatelliteState(name=name, norad_id=norad, satrec=sat, epoch=epoch)
 
         if max_sats is not None and len(sats) >= max_sats:
             break
 
     return sats
+
+
+def read_fetch_time_utc(tle_path: str | Path) -> Optional[str]:
+    """Read fetched_utc from sidecar .meta.json or leading TLE header comments."""
+    path = Path(tle_path)
+    meta_path = path.with_name(path.name + ".meta.json")
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            raw = meta.get("fetched_utc")
+            if isinstance(raw, str) and raw.strip():
+                dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+                dt_utc = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+                return dt_utc.isoformat()
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+
+    if path.exists() and path.suffix.lower() != ".csv":
+        try:
+            with path.open("r", encoding="utf-8") as handle:
+                for _ in range(10):
+                    line = handle.readline()
+                    if not line:
+                        break
+                    stripped = line.strip()
+                    if not stripped.startswith("#"):
+                        if stripped:
+                            break
+                        continue
+                    if "fetched_utc:" in stripped:
+                        raw = stripped.split("fetched_utc:", 1)[1].strip()
+                        try:
+                            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                            dt_utc = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+                            return dt_utc.isoformat()
+                        except ValueError:
+                            return raw
+        except OSError:
+            pass
+    return None
+
+
+def warn_stale_epochs(
+    sats: Mapping[str, SatelliteState],
+    reference_utc: datetime,
+    max_age_days: float = 7.0,
+) -> Optional[float]:
+    """Warn if the oldest loaded element epoch is older than max_age_days relative to reference_utc."""
+    if not sats:
+        return None
+    ref = (
+        reference_utc.replace(tzinfo=timezone.utc)
+        if reference_utc.tzinfo is None
+        else reference_utc.astimezone(timezone.utc)
+    )
+    ages = []
+    for state in sats.values():
+        epoch = (
+            state.epoch.replace(tzinfo=timezone.utc)
+            if state.epoch.tzinfo is None
+            else state.epoch.astimezone(timezone.utc)
+        )
+        ages.append((ref - epoch).total_seconds() / 86400.0)
+    oldest = max(ages)
+    if oldest > max_age_days:
+        warnings.warn(
+            f"Loaded orbital elements are up to {oldest:.1f} days old (> {max_age_days:g} days) "
+            f"relative to simulation start {ref.isoformat()}",
+            UserWarning,
+            stacklevel=2,
+        )
+    return oldest
 
 
 def gmst_rad(jd: float, fr: float = 0.0) -> float:

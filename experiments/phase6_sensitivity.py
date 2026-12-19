@@ -158,7 +158,7 @@ def main() -> None:
                         "wall_s": wall,
                         "workload_fp": fp,
                         "data_class": "synthetic_walker",
-                        "oracle": proto == "predictive",
+                        "oracle": proto in {"predictive", "instantaneous_shortest_path", "oracle", "predictive_oracle"},
                     }
                     rows.append(row)
                     print(

@@ -1,13 +1,17 @@
 """
-predictive.py – Oracle / predictive baseline that uses the known future topology.
+predictive.py – Instantaneous shortest-path baseline, zero control cost.
 
-Because the orbital motion is deterministic, the simulator can pre-compute
-shortest paths for every time window. This serves as a lower-bound reference
-for latency and delivery ratio.
+Pre-computes unweighted minimum-hop shortest paths within each individual
+topology snapshot, incurring zero control overhead. Unlike `OracleProtocol`
+(`oracle`), it does not optimize across future snapshot transitions or
+serialization/propagation delays — it routes strictly on the instantaneous
+graph of the current snapshot. Kept under the `predictive` name as an alias
+for `instantaneous_shortest_path`; benchmark only, not a deployable protocol.
 """
 
 from __future__ import annotations
 
+import bisect
 from collections import defaultdict
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -27,13 +31,16 @@ class PredictiveProtocol(RoutingProtocol):
         super().__init__(nodes)
         # time_s -> node -> dest -> next_hop
         self.schedules: Dict[float, Dict[str, Dict[str, str]]] = {}
+        self._schedule_times: List[float] = []
         self.neighbors: Dict[str, Set[str]] = {n: set() for n in nodes}
         self._current_time = 0.0
 
     def load_snapshots(self, snapshots: List[TopologySnapshot]) -> None:
         """Pre-compute routes for every snapshot."""
+        self.schedules.clear()
         for snap in snapshots:
             self.schedules[snap.time_s] = self._compute_all_pairs(snap)
+        self._schedule_times = sorted(self.schedules)
 
     def _compute_all_pairs(self, snap: TopologySnapshot) -> Dict[str, Dict[str, str]]:
         # Build adjacency
@@ -85,11 +92,13 @@ class PredictiveProtocol(RoutingProtocol):
         self._current_time = time_s
 
     def next_hop(self, node: str, destination: str, time_s: float) -> Optional[str]:
-        # Find the most recent schedule at or before time_s
-        times = sorted(t for t in self.schedules if t <= time_s)
-        if not times:
+        # Find the most recent schedule at or before time_s via binary search
+        if len(self._schedule_times) != len(self.schedules):
+            self._schedule_times = sorted(self.schedules)
+        idx = bisect.bisect_right(self._schedule_times, time_s) - 1
+        if idx < 0:
             return None
-        sched = self.schedules[times[-1]]
+        sched = self.schedules[self._schedule_times[idx]]
         return sched.get(node, {}).get(destination)
 
     def on_packet(self, time_s: float, node: str, packet: Packet) -> Optional[str]:

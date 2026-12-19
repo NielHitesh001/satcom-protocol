@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -54,6 +55,25 @@ class LinkParams:
     capacity_mbps: float = 100.0
     loss_prob: float = 0.0          # Bernoulli drop on each transmission
     queue_limit: int = 64           # max DATA packets waiting per directed link
+    max_isl_degree: Optional[int] = None
+    min_grazing_altitude_km: float = 0.0
+    isl_capacity_mbps: Optional[float] = None
+    ground_capacity_mbps: Optional[float] = None
+    isl_loss_prob: Optional[float] = None
+    ground_loss_prob: Optional[float] = None
+    max_transmitters_per_node: Optional[int] = None
+
+    def effective_isl_capacity_mbps(self) -> float:
+        return self.capacity_mbps if self.isl_capacity_mbps is None else self.isl_capacity_mbps
+
+    def effective_ground_capacity_mbps(self) -> float:
+        return self.capacity_mbps if self.ground_capacity_mbps is None else self.ground_capacity_mbps
+
+    def effective_isl_loss_prob(self) -> float:
+        return self.loss_prob if self.isl_loss_prob is None else self.isl_loss_prob
+
+    def effective_ground_loss_prob(self) -> float:
+        return self.loss_prob if self.ground_loss_prob is None else self.ground_loss_prob
 
 
 @dataclass
@@ -67,13 +87,15 @@ class Scenario:
     ground_sites: List[GroundSite]
     traffic: List[TrafficFlow]
     link: LinkParams
-    protocol: str                    # "aodv" | "olsr" | "predictive"
+    protocol: str                    # "aodv" | "olsr" | "predictive" | "oracle" | "practical_predictive"
     seed: int = 42
     # Optional subset of satellites to keep runtime small
     sat_subset: Optional[List[str]] = None
     max_sats: Optional[int] = 50
     # Optional override of ControlSizeModel fields. Absent → built-in defaults.
     control_sizes: Optional[Dict[str, Any]] = None
+    # Live mode defaults start_time_utc to current UTC when omitted or set to "live"/"now".
+    live: bool = False
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "Scenario":
@@ -82,9 +104,18 @@ class Scenario:
         sites = [GroundSite(**s) for s in d.get("ground_sites", [])]
         flows = [TrafficFlow(**f) for f in d.get("traffic", [])]
         link = LinkParams(**d.get("link", {}))
+        live = bool(d.get("live", False))
+        raw_start = d.get("start_time_utc")
+        if isinstance(raw_start, str) and raw_start.strip().lower() in {"live", "now"}:
+            live = True
+            start_time_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        elif live and (raw_start is None or (isinstance(raw_start, str) and not raw_start.strip())):
+            start_time_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        else:
+            start_time_utc = d["start_time_utc"]
         scenario = cls(
             name=d.get("name", "unnamed"),
-            start_time_utc=d["start_time_utc"],
+            start_time_utc=start_time_utc,
             duration_s=float(d["duration_s"]),
             time_step_s=float(d.get("time_step_s", 10.0)),
             tle_path=d["tle_path"],
@@ -97,6 +128,7 @@ class Scenario:
             sat_subset=d.get("sat_subset"),
             max_sats=d.get("max_sats", 50),
             control_sizes=d.get("control_sizes"),
+            live=live,
         )
         scenario.validate()
         return scenario
@@ -105,6 +137,11 @@ class Scenario:
         """Reject values that would make event timing or metrics ambiguous."""
         if not self.name.strip():
             raise ValueError("name must be non-empty")
+        if self.live and (not self.start_time_utc.strip() or self.start_time_utc.strip().lower() in {"live", "now"}):
+            self.start_time_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        elif isinstance(self.start_time_utc, str) and self.start_time_utc.strip().lower() in {"live", "now"}:
+            self.live = True
+            self.start_time_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         if not self.start_time_utc.strip():
             raise ValueError("start_time_utc must be non-empty")
         if not self.tle_path.strip():
@@ -113,7 +150,15 @@ class Scenario:
             raise ValueError("duration_s must be finite and non-negative")
         if not math.isfinite(self.time_step_s) or self.time_step_s <= 0:
             raise ValueError("time_step_s must be finite and positive")
-        if self.protocol not in {"aodv", "olsr", "predictive", "oracle", "practical_predictive"}:
+        if self.protocol not in {
+            "aodv",
+            "olsr",
+            "predictive",
+            "instantaneous_shortest_path",
+            "oracle",
+            "predictive_oracle",
+            "practical_predictive",
+        }:
             raise ValueError(f"Unsupported protocol: {self.protocol!r}")
         if self.max_sats is not None and self.max_sats <= 0:
             raise ValueError("max_sats must be positive when provided")
@@ -128,6 +173,33 @@ class Scenario:
             raise ValueError("link.loss_prob must be finite and within [0, 1]")
         if self.link.queue_limit < 0:
             raise ValueError("link.queue_limit must be non-negative")
+        if self.link.max_isl_degree is not None:
+            if (
+                isinstance(self.link.max_isl_degree, bool)
+                or not isinstance(self.link.max_isl_degree, int)
+                or self.link.max_isl_degree < 0
+            ):
+                raise ValueError("link.max_isl_degree must be a non-negative integer when provided")
+        if (
+            not math.isfinite(self.link.min_grazing_altitude_km)
+            or self.link.min_grazing_altitude_km < 0
+        ):
+            raise ValueError("link.min_grazing_altitude_km must be finite and non-negative")
+        for cap_name in ("isl_capacity_mbps", "ground_capacity_mbps"):
+            cap_val = getattr(self.link, cap_name)
+            if cap_val is not None and (not math.isfinite(cap_val) or cap_val <= 0):
+                raise ValueError(f"link.{cap_name} must be finite and positive when provided")
+        for loss_name in ("isl_loss_prob", "ground_loss_prob"):
+            loss_val = getattr(self.link, loss_name)
+            if loss_val is not None and (not math.isfinite(loss_val) or not 0 <= loss_val <= 1):
+                raise ValueError(f"link.{loss_name} must be finite and within [0, 1] when provided")
+        if self.link.max_transmitters_per_node is not None:
+            if (
+                isinstance(self.link.max_transmitters_per_node, bool)
+                or not isinstance(self.link.max_transmitters_per_node, int)
+                or self.link.max_transmitters_per_node <= 0
+            ):
+                raise ValueError("link.max_transmitters_per_node must be a positive integer when provided")
 
         site_names = [site.name for site in self.ground_sites]
         if any(not name.strip() for name in site_names) or len(site_names) != len(set(site_names)):

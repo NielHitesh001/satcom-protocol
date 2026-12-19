@@ -40,6 +40,7 @@ class Packet:
     ttl: int = 32
     payload: Any = None
     path: List[str] = field(default_factory=list)  # for debugging / hop count
+    flow_id: Optional[str] = None
 
 
 @dataclass
@@ -65,6 +66,7 @@ class RoutingProtocol(ABC):
         self.control_msgs_by_type: Dict[str, int] = {}
         self.control_bytes_by_type: Dict[str, int] = {}
         self.route_events: List[RouteEvent] = []
+        self.engine_accounts_airtime: bool = False
 
     def account_control(
         self,
@@ -73,8 +75,11 @@ class RoutingProtocol(ABC):
         size_bytes: int,
         *,
         airtime: bool = True,
+        engine_scheduled: bool = False,
     ) -> None:
-        """Record logical control messages. Does not transmit them."""
+        """Record logical or engine-scheduled control messages."""
+        if airtime and self.engine_accounts_airtime and not engine_scheduled:
+            return
         if count <= 0:
             return
         self._control_sent += count

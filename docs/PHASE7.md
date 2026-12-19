@@ -3,7 +3,7 @@
 **Date:** 2026-11-18  
 **Scope:** Paper-facing metrics, practical-predictive robustness, and a controlled comparison scenario.
 
-Oracle predictive remains a non-deployable lower bound. All claims stay within the simplified-protocol label.
+`predictive` (instantaneous shortest path, zero control cost) and `oracle` (future-snapshot minimum-delivery-time benchmark) remain non-deployable reference bounds. All claims stay within the simplified-protocol label.
 
 ---
 

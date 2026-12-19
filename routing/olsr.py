@@ -45,8 +45,11 @@ class OLSRProtocol(RoutingProtocol):
         self.mpr_selectors: Dict[str, Set[str]] = {n: set() for n in nodes}
         self.last_hello: Dict[str, float] = {n: -1e9 for n in nodes}
         self.last_tc: Dict[str, float] = {n: -1e9 for n in nodes}
-        self.seen_tc: Dict[str, Set[Tuple[str, int]]] = {n: set() for n in nodes}
+        self.seen_tc: Dict[str, Dict[Tuple[str, int], float]] = {n: {} for n in nodes}
         self._tc_seq: Dict[str, int] = {n: 0 for n in nodes}
+        self._routes_dirty: Dict[str, bool] = {n: False for n in nodes}
+        self._mpr_dirty: Dict[str, bool] = {n: False for n in nodes}
+        self._last_expire: Dict[str, float] = {n: -1e9 for n in nodes}
         self._pkt_counter = 0
 
     def _new_pkt_id(self) -> int:
@@ -54,54 +57,73 @@ class OLSRProtocol(RoutingProtocol):
         return self._pkt_counter
 
     def on_link_change(self, time_s: float, u: str, v: str, up: bool) -> None:
-        if up:
-            self.neighbors[u].add(v)
-            self.neighbors[v].add(u)
-            self.neighbor_time[u][v] = time_s
-            self.neighbor_time[v][u] = time_s
-        else:
-            self.neighbors[u].discard(v)
-            self.neighbors[v].discard(u)
-            self.neighbor_sets[u].pop(v, None)
-            self.neighbor_sets[v].pop(u, None)
-            self.neighbor_time[u].pop(v, None)
-            self.neighbor_time[v].pop(u, None)
-            self.mpr_selectors[u].discard(v)
-            self.mpr_selectors[v].discard(u)
-        self._select_mpr(u)
-        self._select_mpr(v)
-        self._recompute(u, time_s)
-        self._recompute(v, time_s)
+        for a, b in ((u, v), (v, u)):
+            if up:
+                added = b not in self.neighbors[a]
+                self.neighbors[a].add(b)
+                self.neighbor_time[a][b] = time_s
+                if added:
+                    self._routes_dirty[a] = True
+                    self._mpr_dirty[a] = True
+            else:
+                removed_n = b in self.neighbors[a]
+                self.neighbors[a].discard(b)
+                removed_nset = self.neighbor_sets[a].pop(b, None) is not None
+                self.neighbor_time[a].pop(b, None)
+                self.mpr_selectors[a].discard(b)
+                if removed_n:
+                    self._routes_dirty[a] = True
+                if removed_n or removed_nset:
+                    self._mpr_dirty[a] = True
 
     def next_hop(self, node: str, destination: str, time_s: float) -> Optional[str]:
         if node == destination:
             return None
+        if time_s > self._last_expire.get(node, -1e9):
+            self._expire(node, time_s)
+        if self._routes_dirty.get(node, False):
+            self._recompute(node, time_s)
         return self.routing_table[node].get(destination)
 
-    def _expire(self, node: str, time_s: float) -> None:
-        """Drop topology and neighbour entries older than hold_time."""
+    def _expire(self, node: str, time_s: float) -> bool:
+        """Drop topology, neighbour, and seen_tc entries older than hold_time."""
+        changed = False
         stale_topo = [
             origin
             for origin, (_neighs, t0) in self.topology[node].items()
             if time_s - t0 > self.hold_time_s
         ]
-        for origin in stale_topo:
-            del self.topology[node][origin]
+        if stale_topo:
+            changed = True
+            for origin in stale_topo:
+                del self.topology[node][origin]
 
         stale_n = [
             n
             for n, t0 in self.neighbor_time[node].items()
             if time_s - t0 > self.hold_time_s
         ]
-        for n in stale_n:
-            self.neighbors[node].discard(n)
-            self.neighbor_sets[node].pop(n, None)
-            self.neighbor_time[node].pop(n, None)
-            self.mpr_selectors[node].discard(n)
+        if stale_n:
+            changed = True
+            self._mpr_dirty[node] = True
+            for n in stale_n:
+                self.neighbors[node].discard(n)
+                self.neighbor_sets[node].pop(n, None)
+                self.neighbor_time[node].pop(n, None)
+                self.mpr_selectors[node].discard(n)
 
-        # Bound seen_tc size
-        if len(self.seen_tc[node]) > 5000:
-            self.seen_tc[node].clear()
+        stale_tc = [
+            tc_key
+            for tc_key, t0 in self.seen_tc[node].items()
+            if time_s - t0 > self.hold_time_s
+        ]
+        for tc_key in stale_tc:
+            del self.seen_tc[node][tc_key]
+
+        self._last_expire[node] = time_s
+        if changed:
+            self._routes_dirty[node] = True
+        return changed
 
     def on_packet(self, time_s: float, node: str, packet: Packet) -> Optional[str]:
         if packet.type == PacketType.DATA:
@@ -113,16 +135,26 @@ class OLSRProtocol(RoutingProtocol):
             self._control_recv += 1
             origin = packet.src
             reported = set(packet.payload.get("neighbors", []))
-            self.neighbor_sets[node][origin] = reported
-            self.neighbors[node].add(origin)
+            prev_nset = self.neighbor_sets[node].get(origin)
+            nset_changed = prev_nset != reported
+            if nset_changed:
+                self.neighbor_sets[node][origin] = reported
+            neigh_added = origin not in self.neighbors[node]
+            if neigh_added:
+                self.neighbors[node].add(origin)
             self.neighbor_time[node][origin] = time_s
-            self.topology[node][origin] = (reported, time_s)
-            if packet.payload.get("mpr") and node in packet.payload["mpr"]:
+            prev_topo = self.topology[node].get(origin)
+            topo_changed = prev_topo is None or prev_topo[0] != reported
+            self.topology[node][origin] = (reported if topo_changed else prev_topo[0], time_s)
+            mpr_list = packet.payload.get("mpr")
+            if mpr_list and node in mpr_list:
                 self.mpr_selectors[node].add(origin)
             else:
                 self.mpr_selectors[node].discard(origin)
-            self._select_mpr(node)
-            self._recompute(node, time_s)
+            if neigh_added or nset_changed:
+                self._mpr_dirty[node] = True
+            if neigh_added or topo_changed:
+                self._routes_dirty[node] = True
             return None
 
         if packet.type == PacketType.TC:
@@ -132,14 +164,17 @@ class OLSRProtocol(RoutingProtocol):
             key = (origin, seq)
             if key in self.seen_tc[node]:
                 return None
-            self.seen_tc[node].add(key)
+            self.seen_tc[node][key] = time_s
             reported = set(packet.payload.get("neighbors", []))
-            self.topology[node][origin] = (reported, time_s)
-            self._recompute(node, time_s)
+            prev_topo = self.topology[node].get(origin)
+            topo_changed = prev_topo is None or prev_topo[0] != reported
+            self.topology[node][origin] = (reported if topo_changed else prev_topo[0], time_s)
+            if topo_changed:
+                self._routes_dirty[node] = True
             prev = packet.path[-1] if packet.path else packet.src
             if packet.ttl > 1 and prev in self.mpr_selectors[node]:
                 packet.ttl -= 1
-                self.account_control("TC", max(0, len(self.neighbors[node]) - 1), packet.size_bytes)
+                self.account_control("TC", len(self.neighbors[node]), packet.size_bytes)
                 return "__broadcast__"
             return None
 
@@ -150,7 +185,8 @@ class OLSRProtocol(RoutingProtocol):
         out: List[Packet] = []
         if time_s - self.last_hello[node] >= self.hello_interval_s:
             self.last_hello[node] = time_s
-            self._select_mpr(node)
+            if self._mpr_dirty.get(node, False):
+                self._select_mpr(node)
             pkt = Packet(
                 pkt_id=self._new_pkt_id(),
                 src=node,
@@ -165,7 +201,7 @@ class OLSRProtocol(RoutingProtocol):
                     "mpr": sorted(self.mpr[node]),
                 },
             )
-            self.account_control("HELLO", max(1, len(self.neighbors[node])), pkt.size_bytes)
+            self.account_control("HELLO", len(self.neighbors[node]), pkt.size_bytes)
             out.append(pkt)
 
         if time_s - self.last_tc[node] >= self.tc_interval_s:
@@ -187,13 +223,13 @@ class OLSRProtocol(RoutingProtocol):
                     "neighbors": sorted(self.neighbors[node]),
                 },
             )
-            self.account_control("TC", max(1, len(self.neighbors[node])), pkt.size_bytes)
+            self.account_control("TC", len(self.neighbors[node]), pkt.size_bytes)
             out.append(pkt)
 
-        self._recompute(node, time_s)
         return out
 
     def _select_mpr(self, node: str) -> None:
+        self._mpr_dirty[node] = False
         one_hop = set(self.neighbors[node])
         two_hop: Set[str] = set()
         for n1 in one_hop:
@@ -230,7 +266,8 @@ class OLSRProtocol(RoutingProtocol):
         self.mpr[node] = selected
 
     def _recompute(self, node: str, time_s: float = 0.0) -> None:
-        self._expire(node, time_s)
+        if time_s > self._last_expire.get(node, -1e9):
+            self._expire(node, time_s)
         graph: Dict[str, Set[str]] = defaultdict(set)
         for n in self.neighbors[node]:
             graph[node].add(n)
@@ -266,8 +303,11 @@ class OLSRProtocol(RoutingProtocol):
             if prev.get(cur) == node:
                 table[dest] = cur
         self.routing_table[node] = table
+        self._routes_dirty[node] = False
 
     def state_size(self, node: str) -> int:
+        if self._mpr_dirty.get(node, False):
+            self._select_mpr(node)
         topo_bytes = sum(len(s) * 8 for s, _t in self.topology[node].values())
         mpr_bytes = len(self.mpr[node]) * 8 + len(self.mpr_selectors[node]) * 8
         return (

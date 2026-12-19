@@ -6,8 +6,10 @@ Uses only information available at the current time:
   - Estimated residual link lifetime from range-rate between snapshots
   - Configurable prediction horizon
 
-Unlike PredictiveProtocol (oracle), this does not use future snapshots.
-Schedule distribution cost is modelled as periodic control messages.
+Unlike `predictive` (instantaneous shortest path, zero control cost) or
+`oracle` (future-snapshot minimum-delivery-time benchmark), this does not use
+precomputed snapshot tables. Schedule distribution cost is modelled as periodic
+control messages.
 """
 
 from __future__ import annotations
@@ -49,6 +51,10 @@ class PracticalPredictiveProtocol(RoutingProtocol):
         self._prev_time: float = -1.0
         self._last_recompute = -1e9
         self._graph: Dict[str, Set[str]] = defaultdict(set)
+        self._dirty_sources: Set[str] = set()
+
+    def _mark_all_dirty(self) -> None:
+        self._dirty_sources = set(self.nodes)
 
     def on_link_change(self, time_s: float, u: str, v: str, up: bool) -> None:
         if up:
@@ -69,7 +75,7 @@ class PracticalPredictiveProtocol(RoutingProtocol):
                 self._edge_weight.pop(key, None)
                 self._edge_lifetime.pop(key, None)
                 self._prev_range.pop(key, None)
-        self._recompute_all()
+        self._mark_all_dirty()
         self.account_control("LINK_NOTIFY", 1, 0, airtime=False)
 
     def update_from_snapshot(self, snap: TopologySnapshot, time_s: float) -> None:
@@ -121,7 +127,7 @@ class PracticalPredictiveProtocol(RoutingProtocol):
         self._prev_time = time_s
 
         if time_s - self._last_recompute >= self.recompute_interval_s:
-            self._recompute_all()
+            self._mark_all_dirty()
             self._last_recompute = time_s
             self.account_control(
                 "REFRESH",
@@ -133,6 +139,7 @@ class PracticalPredictiveProtocol(RoutingProtocol):
     def _recompute_all(self) -> None:
         for src in self.nodes:
             self.routing_table[src] = self._dijkstra(src)
+        self._dirty_sources.clear()
 
     def _dijkstra(self, src: str) -> Dict[str, str]:
         dist = {src: 0.0}
@@ -166,6 +173,11 @@ class PracticalPredictiveProtocol(RoutingProtocol):
         return table
 
     def next_hop(self, node: str, destination: str, time_s: float) -> Optional[str]:
+        if node == destination:
+            return None
+        if node in self._dirty_sources:
+            self.routing_table[node] = self._dijkstra(node)
+            self._dirty_sources.discard(node)
         return self.routing_table.get(node, {}).get(destination)
 
     def on_packet(self, time_s: float, node: str, packet: Packet) -> Optional[str]:

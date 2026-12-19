@@ -26,8 +26,8 @@ def test_walker_tle_loads_and_propagates(tmp_path):
     assert finite == 24
 
 
-def test_spatial_brute_equivalence_n80():
-    path = write_walker_tle_file(Path("data/_eq80.tle"), n_sats=80, n_planes=8)
+def test_spatial_brute_equivalence_n80(tmp_path):
+    path = write_walker_tle_file(tmp_path / "_eq80.tle", n_sats=80, n_planes=8)
     sats = load_tles(path, max_sats=80)
     t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
     series = propagate_positions(sats, [t0])
@@ -40,8 +40,8 @@ def test_spatial_brute_equivalence_n80():
     assert be == se
 
 
-def test_spatial_scales_without_error_n200():
-    path = write_walker_tle_file(Path("data/_sc200.tle"), n_sats=200, n_planes=10)
+def test_spatial_scales_without_error_n200(tmp_path):
+    path = write_walker_tle_file(tmp_path / "_sc200.tle", n_sats=200, n_planes=10)
     sats = load_tles(path, max_sats=200)
     t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
     series = propagate_positions(sats, [t0])

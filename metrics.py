@@ -106,6 +106,8 @@ class RunMetrics:
     route_changes: int = 0
     discovery_times_s: List[float] = field(default_factory=list)
     events_processed: int = 0
+    fetched_utc: Optional[str] = None
+    element_epoch_utc: Optional[str] = None
 
     def summary_dict(self) -> dict:
         total_sent = sum(f.sent for f in self.flows.values())
@@ -173,6 +175,8 @@ class RunMetrics:
             ),
             "peak_state_bytes_total": sum(self.peak_state_bytes.values()),
             "events_processed": self.events_processed,
+            "fetched_utc": self.fetched_utc,
+            "element_epoch_utc": self.element_epoch_utc,
         }
 
     def to_csv(self, path: str | Path) -> None:

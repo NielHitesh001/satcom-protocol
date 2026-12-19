@@ -148,3 +148,46 @@ PYTHONPATH=. python -m experiments.stats_summary \
 | Synthetic vs real labeled | Yes |
 | Tests expanded | 59 passed |
 | Transparent limits | Documented |
+
+---
+
+## Phase 4 Model Fidelity Pass (2026-12-17)
+
+### Summary of Opt-In Fidelity Additions (Defaults Unchanged)
+1. **ISL degree limit (`config.py`, `links.py`, `tests/test_isl_degree_limit.py`):**
+   - Cherry-picked `max_isl_degree: Optional[int] = None` and greedy shortest-link degree cap from `codex/simulation-correctness` (`cce207e`, `faeef0e`, `eba775c`), with strict non-negative integer validation in `Scenario.validate()`.
+2. **Minimum grazing altitude for sat–sat LOS (`config.py`, `links.py`):**
+   - Added `min_grazing_altitude_km: float = 0.0` (default preserves prior `WGS84_A` grazing check) applied to `los_clear(p1, p2, WGS84_A, params.min_grazing_altitude_km)` for sat–sat links only.
+3. **Separate ISL and ground capacity / loss settings (`config.py`, `links.py`, `engine.py`):**
+   - Added optional `isl_capacity_mbps`, `ground_capacity_mbps`, `isl_loss_prob`, and `ground_loss_prob` fields on `LinkParams` (default `None` falls back to `capacity_mbps` and `loss_prob`) and attached `loss_prob` onto `LinkEdge`.
+4. **Per-node transmitter limit (`config.py`, `engine.py`):**
+   - Added `max_transmitters_per_node: Optional[int] = None` to bound concurrent outgoing transmissions per node, chain same-link DATA pipelining cleanly onto one slot, and release cancelled DATA reservations on link teardown.
+5. **Distinguishing `predictive` vs `oracle` (`routing/predictive.py`, `routing/oracle.py`, `engine.py`):**
+   - Documented `predictive` (alias `instantaneous_shortest_path`) accurately as **instantaneous shortest path, zero control cost** (per-snapshot unweighted min-hop benchmark).
+   - Added separate `OracleProtocol` (`oracle` / `predictive_oracle`), a non-deployable future-snapshot oracle using time-dependent earliest-arrival Dijkstra across snapshots (minimising delivery time across serialization, propagation, future link activation, and teardown constraints, zero control cost).
+
+### Measured Results
+
+#### `scenarios/example.yaml` (seed 42, 180 s, defaults unchanged)
+
+| Protocol | Role | Delivery | Mean Lat | p95 Lat | Mean Hops | `control_sent` |
+|----------|------|----------|----------|---------|-----------|---------------:|
+| `predictive` (`instantaneous_shortest_path`) | Benchmark | 39/39 (1.000) | 0.059491 s | 0.078067 s | 5.46 | 0 |
+| `oracle` (`predictive_oracle`) | Benchmark | 39/39 (1.000) | 0.059491 s | 0.078067 s | 5.46 | 0 |
+| `practical_predictive` | Candidate | 39/39 (1.000) | 0.059491 s | 0.078067 s | 5.46 | 262 *(non-airtime)* |
+| `aodv` | Candidate | 39/39 (1.000) | 0.063791 s | 0.078067 s | 5.46 | 84 |
+| `olsr` | Candidate | 38/39 (0.974) | 0.059004 s | 0.078067 s | 5.42 | 18,863 |
+
+- Enabling `max_isl_degree=2` on `scenarios/example.yaml` (`oracle`) reduced edges/snapshot from `27–28` to `14–15` and increased `mean_hops` from `5.46` to `9.92` (`mean_latency_s` `0.060117 s`, `39/39`).
+
+#### Synthetic Walker N=50 Comparison (`30 s`, `seed=42`, `max_range=5000 km`)
+
+| Configuration | Snapshot-0 Edges | Delivery | Mean Latency | Mean Hops |
+|---------------|-----------------:|----------|-------------:|----------:|
+| `predictive` (defaults) | 146 | 1.000 | 0.071266 s | 5.00 |
+| `oracle` (defaults) | 146 | 1.000 | 0.056487 s | 5.00 |
+| `oracle` (`max_isl_degree=4`) | 98 | 1.000 | 0.069190 s | 5.80 |
+| `oracle` (`min_grazing_altitude_km=120`) | 126 | 1.000 | 0.056487 s | 5.00 |
+
+### Verification
+- `PYTHONPATH=. pytest tests/ -q` → `146 passed` (137 Phase 3 + 1 `test_isl_degree_limit.py` + 8 `test_phase4_fidelity.py`).
