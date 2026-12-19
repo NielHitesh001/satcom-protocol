@@ -98,6 +98,8 @@ def _build_name_filter(
 
 
 def _looks_like_omm_csv(path: Path) -> bool:
+    if path.suffix.lower() == ".json":
+        return False
     if path.suffix.lower() == ".csv":
         return True
     try:
@@ -106,6 +108,8 @@ def _looks_like_omm_csv(path: Path) -> bool:
                 stripped = line.strip()
                 if not stripped or stripped.startswith("#"):
                     continue
+                if stripped.startswith(("[", "{")):
+                    return False
                 upper = stripped.upper()
                 return "NORAD_CAT_ID" in upper and "," in stripped
     except OSError:
@@ -178,6 +182,37 @@ def load_tles(
     Supports 3-line (name + L1 + L2) TLEs, pure 2-line TLEs, and OMM CSV files.
     """
     path = Path(tle_path)
+    if path.suffix.lower() == ".json":
+        records = json.loads(path.read_text(encoding="utf-8"))
+        filter_ids, filter_labels = _build_name_filter(name_filter)
+        sats: Dict[str, SatelliteState] = {}
+        for record in records:
+            if not isinstance(record, dict) or record.get("NORAD_CAT_ID") is None:
+                continue
+            try:
+                norad = parse_norad_id(record["NORAD_CAT_ID"])
+                key = str(norad)
+                label = str(record.get("OBJECT_NAME") or f"SAT-{key}").strip() or f"SAT-{key}"
+                if name_filter and key not in filter_ids and label not in filter_labels:
+                    continue
+                omm_row = {k: str(v) for k, v in record.items() if v is not None}
+                raw_epoch = str(record["EPOCH"]).strip()
+                dt = datetime.fromisoformat(raw_epoch.replace("Z", "+00:00"))
+                epoch_utc = (
+                    dt.replace(tzinfo=timezone.utc)
+                    if dt.tzinfo is None
+                    else dt.astimezone(timezone.utc)
+                )
+                omm_row["EPOCH"] = epoch_utc.replace(tzinfo=None).strftime("%Y-%m-%dT%H:%M:%S.%f")
+                omm_row["NORAD_CAT_ID"] = str(norad) if norad <= 339_999 else "0"
+                sat = Satrec()
+                omm_initialize(sat, omm_row)
+                sats[key] = SatelliteState(name=label, norad_id=norad, satrec=sat, epoch=epoch_utc)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if max_sats is not None and len(sats) >= max_sats:
+                break
+        return sats
     if _looks_like_omm_csv(path):
         return load_omm_csv(path, max_sats=max_sats, name_filter=name_filter)
 
