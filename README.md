@@ -131,15 +131,15 @@ streamlit run gui/app.py
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/gui_after_pass3/globe-example-1280.png" alt="3D Orbital Network Globe" width="100%" /><br />
+      <img src="docs/assets/streamlit-globe.png" alt="3D Orbital Network Globe" width="100%" /><br />
       <sub><b>3D Network Globe</b><br/>Time-scrubbed ISLs &amp; ground links</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/gui_after_pass3/live-1000.png" alt="Live 1000-Satellite CelesTrak Catalog" width="100%" /><br />
+      <img src="docs/assets/streamlit-live-1000.png" alt="Live 1000-Satellite CelesTrak Catalog" width="100%" /><br />
       <sub><b>Live CelesTrak Catalog (~1,000 sats)</b><br/>Vectorized SGP4 + connected mesh</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/gui_after_pass3/1440/post-run-compare.png" alt="Multi-Protocol Comparison Charts" width="100%" /><br />
+      <img src="docs/assets/streamlit-compare.png" alt="Multi-Protocol Comparison Charts" width="100%" /><br />
       <sub><b>Same-Seed Protocol Compare</b><br/>Latency, delivery &amp; control radar</sub>
     </td>
   </tr>

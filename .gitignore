@@ -11,6 +11,7 @@ dist/
 .venv/
 venv/
 *.png
+!docs/assets/*.png
 .DS_Store
 .pytest_cache/
 .mypy_cache/
