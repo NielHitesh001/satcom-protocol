@@ -16,3 +16,8 @@ venv/
 .mypy_cache/
 outputs/*.png
 *.log
+web/node_modules/
+web/.next/
+web/out/
+outputs/gui_runs/
+outputs/gp_cache/

@@ -14,6 +14,38 @@ PYTHONPATH=. pytest tests/ -q
 PYTHONPATH=. python run_example.py
 ```
 
+### Real-Time Mission Control GUI (`server/` + `web/`)
+
+Interactive 3D mission control dashboard with a WebGL globe (`cobe`), live UT → Satellite → GS multi-hop paths, protocol comparison, and CSV/manifest export.
+
+**1. Start the FastAPI backend** (from repo root, binding `0.0.0.0` so LAN clients can connect):
+```bash
+pip install -r server/requirements.txt
+PYTHONPATH=. uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+**2. Start the Next.js frontend** (in `web/`, binding `0.0.0.0`):
+```bash
+cd web
+npm install
+npm run dev
+```
+Open `http://localhost:3000` (or `http://<your-lan-ip>:3000`) for Mission Control, or `/demo` for the standalone `GlobeSatellites` demo.
+
+**Frontend structure & setup notes:**
+- `web/` uses **Next.js App Router**, **TypeScript**, **Tailwind CSS v4**, and **shadcn/ui** (`web/components.json`, styles in `web/app/globals.css`, UI primitives in `web/components/ui/`).
+- Keeping components inside `web/components/ui/` is required so the `shadcn` CLI (`npx shadcn@latest add ...`) and the `@/components/ui/...` TypeScript path alias resolve consistently across the app.
+- Environment variables:
+  - `BACKEND_URL` (Next.js server-side proxy target for `/api/:path*`; defaults to `http://127.0.0.1:8000` so browser requests remain same-origin with no hardcoded `:8000` URL)
+  - `NEXT_PUBLIC_API_BASE` / `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` (optional overrides to talk directly to an external backend instead of the Next.js proxy)
+  - `SAT_GROUP` (default backend GP satellite group for real mode, defaults to `starlink`)
+  - `SATCOM_GP_CACHE_DIR` (optional disk cache directory; defaults to `outputs/gp_cache/`)
+  - `SPACETRACK_USER` / `SPACETRACK_PASS` (optional credentials for Space-Track.org GP cookie-session fallback; never committed or hardcoded)
+  - `CORS_ORIGINS` (backend comma-separated origins; local loopback and private LAN HTTP origins `10.x`, `192.168.x`, `172.16-31.x`, `*.local` are permitted automatically)
+- Real-data mode (`Data source: Real (CelesTrak) | Real (Space-Track)`): fetches GP OMM JSON backend-only (2h CelesTrak cache, 1h/class Space-Track cache, exponential backoff on 403/429/5xx), propagates with SGP4 + Vallado/IAU TEME→ITRS→WGS-84, keeps configured ground terminals, and defaults `Synthetic` mode unchanged.
+- If the backend is offline, Mission Control displays a banner with a one-click **Offline Mock Mode** so the UI remains usable without a running Python server.
+- **Known GUI limitations:** Synthetic mode retains first-order GMST TEME→ECEF approximation to preserve baseline reproducibility (real mode uses Vallado/IAU TEME→ITRS via offline ERFA/Astropy); satellite motion on the globe is linearly interpolated between discrete `time_step_s` topology snapshots; browsers without WebGL fall back automatically to an interactive 2D Canvas orthographic globe; and browsers without CSS Anchor Positioning render colored `cobe` WebGL markers without CSS-anchored terminal labels.
+
 ```python
 from engine import run_scenario
 m = run_scenario("scenarios/example.yaml", output_dir="outputs")
